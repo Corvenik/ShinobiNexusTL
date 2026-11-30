@@ -53,6 +53,11 @@ QLineEdit:focus, QSpinBox:focus, QPushButton:focus, QComboBox:focus { border: 1p
 QProgressBar { border: 1px solid #3c4c60; border-radius: 4px; background: #172230; max-height: 8px; text-align: center; }
 QProgressBar::chunk { background: #257c73; border-radius: 3px; }
 QScrollArea { border: 0; }
+QRadioButton::indicator { width: 14px; height: 14px; border-radius: 8px; border: 1px solid #8b9caf; background: #111923; }
+QRadioButton::indicator:checked { border: 1px solid #5eead4;
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 #5eead4, stop:0.5 #5eead4, stop:0.56 #111923, stop:1 #111923); }
+QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #8b9caf; background: #111923; }
+QCheckBox::indicator:checked { border: 1px solid #5eead4; background: #257c73; image: none; }
 QToolTip { background: #243142; color: #e7edf5; border: 1px solid #5eead4; padding: 7px; }
 QWidget#card { background: #172230; border: 1px solid #304259; border-radius: 8px; }
 QWidget#plain, QStackedWidget#plain { background: transparent; }
