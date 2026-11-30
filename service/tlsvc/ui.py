@@ -697,10 +697,33 @@ class Window(QMainWindow):
         threading.Thread(target=run, daemon=True).start()
 
     # ------------------------------------------------------------ game
+    LAUNCH_NOTES = {
+        "dmm": "Fast launch: starts the game with the login DMM Game Player already has on this PC, without "
+               "opening its window. If that isn't possible (an update is pending, the login expired), DMM Game "
+               "Player opens instead. Behind a split-tunnel VPN, add ShinobiNexusTranslator to its tunneled apps.",
+        "dmm-official": "DMM Game Player: opens DMM Game Player and starts the game from there, like its own "
+                        "Play button. The translator attaches when the game appears.",
+    }
+
     def _game_card(self):
-        w, lay = card("Game", "Starts with the login DMM Game Player already has on this PC, without opening its "
-                              "window. When that isn't possible (an update is pending, the login expired) DMM Game "
-                              "Player opens and starts the game as usual.")
+        w, lay = card("Game")
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.launch_group = QButtonGroup(self)
+        for i, (key, label) in enumerate((("dmm", "Fast launch"), ("dmm-official", "DMM Game Player"))):
+            b = QPushButton(label)
+            b.setObjectName("segment")
+            b.setCheckable(True)
+            b.setProperty("pos", "first" if i == 0 else "last")
+            b.setProperty("mode", key)
+            self.launch_group.addButton(b)
+            seg.addWidget(b)
+        seg.addStretch(1)
+        self.launch_group.buttonClicked.connect(
+            lambda b: self.set_setting("launch_mode", b.property("mode"), self.refresh_launch))
+        lay.addLayout(seg)
+        self.launch_note = muted()
+        lay.addWidget(self.launch_note)
         self.path_label = QLabel()
         self.path_label.setObjectName("mono")
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -725,7 +748,14 @@ class Window(QMainWindow):
         self.close_cb.setChecked(bool(self.s.get("close_with_game", True)))
         self.close_cb.toggled.connect(lambda v: self.set_setting("close_with_game", bool(v)))
         lay.addWidget(self.close_cb)
+        self.refresh_launch()
         return w
+
+    def refresh_launch(self):
+        mode = self.s.get("launch_mode", "dmm")
+        for b in self.launch_group.buttons():
+            b.setChecked(b.property("mode") == mode)
+        self.launch_note.setText(self.LAUNCH_NOTES.get(mode, "Test mode: starts the developer's test copy of the game."))
 
     def choose_game_dir(self):
         start = self.s.get("game_dir") or str(game.dmm_install_dir() or "C:\\")

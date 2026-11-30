@@ -6,12 +6,10 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 
 ## Setup
 
-1. **Get DMM working.** Install DMM Game Player, log in, and install Shinobi NEXUS.
-   - **Outside Japan:** DMM needs a Japanese connection. Follow
-     [this guide](https://gist.github.com/tilda/d52a8c7fa3f161de6cc45bbd2a1cbeec).
-   - **Split tunnel:** if you use the guide's split tunnel, also add `ShinobiNexusTranslator` to
-     *Tunneled applications*. Without it, the game opens through DMM Game Player instead of
-     starting directly.
+1. **Set up DMM.** Follow the steps in
+   [this guide](https://gist.github.com/tilda/d52a8c7fa3f161de6cc45bbd2a1cbeec), then install
+   Shinobi NEXUS from DMM Game Player.
+   > To use **Fast launch**, also add `ShinobiNexusTranslator` to *Tunneled applications*.
 2. **Download** `ShinobiNexusTranslator.exe` from [Releases](https://github.com/Newangel105/ShinobiNexusTL/releases/latest).
    - **Portable:** the zip keeps all data in its own folder.
    - **SmartScreen:** the exe isn't signed, so Windows may warn you. Choose **More info → Run
@@ -20,9 +18,11 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
    - **Local model:** click **Download** on a model. Gemma 4 E4B is recommended.
    - **Cloud provider:** enter a key or sign in.
    - **Dictionary only.**
-4. **Choose your language and click ▶ Play.**
-   - **Starting the game:** it starts with your DMM login, without opening DMM's window.
-   - **While playing:** the app waits in the system tray and closes when the game closes.
+4. **Choose how the game starts (under Game):**
+   - **Fast launch:** uses your DMM login without opening DMM Game Player.
+   - **DMM Game Player:** the normal way.
+5. **Choose your language and click ▶ Play.** The app waits in the system tray and closes when the
+   game closes.
 
 ## Engines
 
@@ -46,8 +46,8 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 - **Languages:** English, French, German, Spanish, Portuguese (BR/PT), Italian, Dutch, Indonesian,
   Russian, Traditional Chinese. These are the ones the game's font can display.
 - **Long text** wraps, or shrinks a little, to fit its box.
-- **When DMM Game Player opens instead:** this happens if the game can't start directly (an update
-  is pending, or the login expired).
+- **Fast launch falls back to DMM Game Player** when it can't start the game directly (an update is
+  pending, the login expired, or the app isn't tunneled).
 - **Not translated:** in-game web pages (notices, gacha rates), text inside images, and voice.
 
 ## Safety
