@@ -1,8 +1,6 @@
-# Builds into release\:
-#   ShinobiNexusTranslator-Setup-<version>.exe         installer (choose folder, shortcuts, Installed apps, uninstaller)
-#   ShinobiNexusTranslator-<version>-portable-win64.zip  no install; data kept next to the exe
-# with a .sha256 for each. Checks: unit tests, --selftest of the portable build, and a silent
-# install -> --selftest -> uninstall of the installer.
+# Builds release\ShinobiNexusTranslator-Setup-<version>.exe (choose folder, shortcuts, Installed apps,
+# uninstaller) and its .sha256. Checks: unit tests, --selftest of the build, the Fast launch helper,
+# and a silent install -> --selftest -> uninstall of the installer.
 #   powershell -ExecutionPolicy Bypass -File build\build.ps1
 # Needs Inno Setup 6.3+ (ISCC on PATH, e.g. `scoop install extras/inno-setup`).
 $ErrorActionPreference = 'Stop'
@@ -46,21 +44,13 @@ $helperExe = Join-Path $app 'ShinobiNexusTranslator.exe'       # Fast launch req
 Copy-Item README.md, THIRD_PARTY_NOTICES.md $app
 Copy-Item -Recurse licenses (Join-Path $app 'licenses')
 
-# 2. Portable zip (portable.txt keeps data next to the exe)
-Set-Content -Path (Join-Path $app 'portable.txt') -Encoding ascii -Value @(
-    'Portable mode: settings, dictionary, models and logs are kept in this folder.',
-    'Delete this file to keep them in %LOCALAPPDATA%\ShinobiNexusTL instead.')
-Test-Build $appExe (Join-Path $out 'selftest-portable.txt') $null
-# Fast launch helper, started the way the app starts it (no request reaches DMM: its folder is empty)
+# 2. Checks on the built folder (throwaway data folder; no request reaches DMM: its folder is empty)
+Test-Build $appExe (Join-Path $out 'selftest-build.txt') (Join-Path $out 'selftest-data')
 & $py -I build\check_helper.py $helperExe $out
 if ($LASTEXITCODE) { throw 'helper check failed' }
-Remove-Item -Recurse -Force (Join-Path $out 'empty-appdata'), (Join-Path $out 'helper-data') -ErrorAction SilentlyContinue
-foreach ($d in 'data', 'glossary', 'models', 'vendor') {   # left by the selftest: ship a clean folder
-    Remove-Item -Recurse -Force (Join-Path $app $d) -ErrorAction SilentlyContinue
-}
-Compress-Archive -Path $app -DestinationPath (Join-Path $release "ShinobiNexusTranslator-$version-portable-win64.zip") -CompressionLevel Optimal
+Remove-Item -Recurse -Force (Join-Path $out 'empty-appdata'), (Join-Path $out 'helper-data'), (Join-Path $out 'selftest-data') -ErrorAction SilentlyContinue
 
-# 3. Installer (same folder, without portable.txt)
+# 3. Installer
 & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$app" "/DIconFile=$icon" "/DOutDir=$release" build\installer.iss
 if ($LASTEXITCODE) { throw 'Inno Setup failed' }
 $setup = Join-Path $release "ShinobiNexusTranslator-Setup-$version.exe"

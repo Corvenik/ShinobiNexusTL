@@ -400,6 +400,25 @@ class DmmHelperAnswer(unittest.TestCase):
             self.assertIn(why, str(cm.exception))
 
 
+class UiProgress(unittest.TestCase):
+    def test_multi_gigabyte_progress(self):
+        # Real bug (v1.0.2): QProgressBar.setMaximum(5_154_941_280) raised OverflowError on every
+        # download update (Qt takes 32-bit ints) and each error opened a dialog.
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QProgressBar
+        from tlsvc.ui import set_progress
+        app = QApplication.instance() or QApplication([])
+        bar = QProgressBar()
+        set_progress(bar, 3_000_000_000, 5_154_941_280)
+        self.assertEqual((bar.maximum(), bar.value()), (1000, 581))
+        set_progress(bar, 6_000_000_000, 5_154_941_280)
+        self.assertEqual(bar.value(), 1000)
+        set_progress(bar, 5, 0)
+        self.assertEqual(bar.value(), 0)
+        del app
+
+
 class LiveDictionaryOnly(unittest.TestCase):
     def test_records_misses_without_translating(self):
         import time

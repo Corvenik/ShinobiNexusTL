@@ -1,9 +1,8 @@
 """All locations.
 
 Running from source: everything lives in the repository folder (it can be moved).
-Built app (PyInstaller): read-only files come from the bundle; user data lives
-  - next to the exe when a `portable.txt` file sits beside it (portable zip), or
-  - in %LOCALAPPDATA%\\ShinobiNexusTL (single-file exe).
+Installed app (PyInstaller): read-only files come from the bundle; user data lives in
+%LOCALAPPDATA%\\ShinobiNexusTL (SNTL_DATA_DIR overrides it for build checks).
 """
 import os
 import shutil
@@ -15,16 +14,11 @@ PACKAGE = Path(__file__).resolve().parent                 # tlsvc/ (inside the b
 BUNDLE = Path(getattr(sys, "_MEIPASS", PACKAGE.parents[1]))
 
 if FROZEN:
-    _exe_dir = Path(sys.executable).resolve().parent
-    PORTABLE = (_exe_dir / "portable.txt").exists()
     if os.environ.get("SNTL_DATA_DIR"):                   # build checks use a throwaway folder
         ROOT = Path(os.environ["SNTL_DATA_DIR"])
-    elif PORTABLE:
-        ROOT = _exe_dir
     else:
         ROOT = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ShinobiNexusTL"
 else:
-    PORTABLE = False
     ROOT = PACKAGE.parents[1]
 
 SERVICE = ROOT / "service"

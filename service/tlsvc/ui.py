@@ -160,6 +160,12 @@ def badge(text="", tone="info"):
     return b
 
 
+def set_progress(bar, done, total):
+    """QProgressBar takes 32-bit ints; model files are > 2 GB in bytes, so show per-mille."""
+    bar.setMaximum(1000)
+    bar.setValue(max(0, min(1000, int(done * 1000 // total))) if total > 0 else 0)
+
+
 def set_badge(b, text, tone):
     b.setText(text)
     b.setProperty("tone", tone)
@@ -1092,8 +1098,7 @@ class Window(QMainWindow):
             what, done, total = p
             if total:
                 self.run_bar.show()
-                self.run_bar.setMaximum(total)
-                self.run_bar.setValue(done)
+                set_progress(self.run_bar, done, total)
                 self.status.setText(f"{what.capitalize()} {done * 100 // total}%")
         elif kind == "build":
             self.on_event("build-ui", (p["info"], p["verdict"], None))
@@ -1119,8 +1124,7 @@ class Window(QMainWindow):
                     row.bar.setMaximum(0)   # busy animation until data flows
                     set_badge(row.badge, "Connecting…", "info")
                 else:
-                    row.bar.setMaximum(max(total, 1))
-                    row.bar.setValue(done)
+                    set_progress(row.bar, done, total)
                     pct = done * 100 // max(total, 1)
                     size = f"  {done / 1e9:.1f} / {total / 1e9:.1f} GB" if total >= 1e9 else ""
                     set_badge(row.badge, f"{what.capitalize()} {pct}%{size}", "info")
@@ -1256,11 +1260,24 @@ def main():
         QMessageBox.information(None, APP, "The translator is already running (look for its icon in the system tray).")
         return 0
 
+    shown, showing = set(), [False]
+
     def excepthook(exc, val, tb):
+        """Log every error; show each distinct one once, and never stack dialogs (a repeating
+        error must not bury the app in message boxes)."""
         LOGS.mkdir(parents=True, exist_ok=True)
         with open(LOGS / "launcher.log", "a", encoding="utf-8") as f:
-            f.write("".join(traceback.format_exception(exc, val, tb)))
-        QMessageBox.warning(None, APP, f"Unexpected error: {val}\n\nDetails are in {LOGS / 'launcher.log'}")
+            f.write(f"{__import__('datetime').datetime.now():%Y-%m-%d %H:%M:%S} [crash] "
+                    + "".join(traceback.format_exception(exc, val, tb)))
+        text = f"{exc.__name__}: {val}" if str(val) else exc.__name__
+        if showing[0] or text in shown:
+            return
+        shown.add(text)
+        showing[0] = True
+        try:
+            QMessageBox.warning(None, APP, f"Unexpected error: {text}\n\nDetails are in {LOGS / 'launcher.log'}")
+        finally:
+            showing[0] = False
     sys.excepthook = excepthook
 
     w = Window(icon)
