@@ -202,7 +202,13 @@ class Controller:
             if pid is None:
                 return
 
-            self.emit("status", "Playing" + (" — translating" if hook else " — translation off"))
+            if not hook:
+                state = "translation off"
+            elif live is not None and live.provider is None:
+                state = "dictionary only"
+            else:
+                state = "translating"
+            self.emit("status", f"Playing — {state}")
             started = time.monotonic()
             while True:
                 if game.is_alive(pid):

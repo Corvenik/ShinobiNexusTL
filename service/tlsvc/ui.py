@@ -281,6 +281,66 @@ class ModelRow(QFrame):
         self.note.setText(note)
 
 
+def _known_folder(guid: str):
+    """Path of a Windows known folder given as '{GUID}' (NotifyIconSettings stores paths that way)."""
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", ctypes.c_uint32), ("b", ctypes.c_uint16), ("c", ctypes.c_uint16), ("d", ctypes.c_ubyte * 8)]
+    g = GUID()
+    if ctypes.windll.ole32.CLSIDFromString(ctypes.c_wchar_p(guid), ctypes.byref(g)) != 0:
+        return None
+    out = ctypes.c_wchar_p()
+    if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) != 0:
+        return None
+    try:
+        return out.value
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(out)
+
+
+def promote_tray_icon(tray) -> bool:
+    """Windows 11 puts new tray icons in the hidden overflow (^). Show ours on the taskbar once, unless
+    a choice is already recorded (IsPromoted exists: the user or Windows decided; we never override it).
+    Windows reads the flag when an icon is added, so the icon is re-added. Built app only: from source
+    the process is python, whose setting belongs to every Python app. Returns True once handled."""
+    from .paths import FROZEN
+    if not FROZEN or tray is None:
+        return True
+    import re
+    import winreg
+    exe = os.path.normcase(os.path.abspath(sys.executable))
+    try:
+        root = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\NotifyIconSettings")
+    except OSError:
+        return True
+    with root:
+        i = 0
+        while True:
+            try:
+                name = winreg.EnumKey(root, i)
+            except OSError:
+                return False   # not registered yet: try again later
+            i += 1
+            try:
+                with winreg.OpenKey(root, name, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+                    path = winreg.QueryValueEx(k, "ExecutablePath")[0]
+                    m = re.match(r"(\{[0-9A-Fa-f-]{36}\})(.*)", path)
+                    if m:
+                        base = _known_folder(m.group(1))
+                        path = (base + m.group(2)) if base else path
+                    if os.path.normcase(os.path.abspath(path)) != exe:
+                        continue
+                    try:
+                        winreg.QueryValueEx(k, "IsPromoted")
+                        return True
+                    except FileNotFoundError:
+                        winreg.SetValueEx(k, "IsPromoted", 0, winreg.REG_DWORD, 1)
+                tray.hide()
+                tray.show()
+                return True
+            except OSError:
+                continue
+
+
 # ---------------------------------------------------------------- main window
 class Window(QMainWindow):
     def __init__(self, icon):
@@ -973,6 +1033,8 @@ class Window(QMainWindow):
         self.tray.activated.connect(lambda reason: reason == QSystemTrayIcon.ActivationReason.Trigger and self.show_window())
         self.tray.show()
         self._tray_menu = menu
+        QTimer.singleShot(2000, lambda: promote_tray_icon(self.tray) or QTimer.singleShot(
+            5000, lambda: promote_tray_icon(self.tray)))
 
     def show_window(self):
         self.showNormal()

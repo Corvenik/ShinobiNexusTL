@@ -13,6 +13,7 @@
 !/build/build.ps1
 !/build/prepare.py
 !/build/ShinobiNexusTL.spec
+!/build/installer.iss
 !/build/requirements-build.txt
 
 __pycache__/

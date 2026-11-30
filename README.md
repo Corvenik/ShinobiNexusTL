@@ -10,10 +10,13 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
    [this guide](https://gist.github.com/tilda/d52a8c7fa3f161de6cc45bbd2a1cbeec), then install
    Shinobi NEXUS from DMM Game Player.
    > To use **Fast launch**, also add `ShinobiNexusTranslator` to *Tunneled applications*.
-2. **Download** `ShinobiNexusTranslator.exe` from [Releases](https://github.com/Newangel105/ShinobiNexusTL/releases/latest).
-   - **Portable:** the zip keeps all data in its own folder.
-   - **SmartScreen:** the exe isn't signed, so Windows may warn you. Choose **More info → Run
-     anyway**.
+2. **Install.** Download `ShinobiNexusTranslator-Setup-<version>.exe` from
+   [Releases](https://github.com/Newangel105/ShinobiNexusTL/releases/latest) and run it.
+   - You choose the install folder and whether to add a desktop shortcut.
+   - It appears in **Start** and in **Installed apps**, where you can uninstall it.
+   - **SmartScreen:** the installer isn't signed, so Windows may warn you. Choose **More info →
+     Run anyway**.
+   - **Portable:** the zip needs no install and keeps all data in its own folder.
 3. **Choose a translation engine:**
    - **Local model:** click **Download** on a model. Gemma 4 E4B is recommended.
    - **Cloud provider:** enter a key or sign in.
@@ -22,7 +25,7 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
    - **Fast launch:** uses your DMM login without opening DMM Game Player.
    - **DMM Game Player:** the normal way.
 5. **Choose your language and click ▶ Play.** The app waits in the system tray and closes when the
-   game closes.
+   game closes. To quit it at any time, right-click its tray icon and choose **Quit**.
 
 ## Engines
 
@@ -40,7 +43,8 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 
 ## Good to know
 
-- **Data:** `%LOCALAPPDATA%\ShinobiNexusTL`, or the portable folder.
+- **Data:** settings, dictionary and models are in `%LOCALAPPDATA%\ShinobiNexusTL`, or in the
+  portable folder. Uninstalling asks whether to delete them.
 - **Dictionary:** starts empty and fills as you play. Each text is translated once, then shown
   instantly.
 - **Languages:** English, French, German, Spanish, Portuguese (BR/PT), Italian, Dutch, Indonesian,
@@ -71,7 +75,7 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 ```powershell
 py -3.12 -m venv .venv; .venv\Scripts\python.exe -m pip install -r service\requirements.lock.txt
 .venv\Scripts\pythonw.exe ShinobiNexusTL.pyw                 # run
-powershell -ExecutionPolicy Bypass -File build\build.ps1     # build exe + portable zip
+powershell -ExecutionPolicy Bypass -File build\build.ps1     # build installer + portable zip (needs Inno Setup)
 ```
 
 ## Credits
