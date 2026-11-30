@@ -1115,9 +1115,15 @@ class Window(QMainWindow):
             key, what, done, total = p
             row = self.rows.get(key)
             if row:
-                row.bar.setMaximum(max(total, 1))
-                row.bar.setValue(done)
-                set_badge(row.badge, f"{what.capitalize()} {done * 100 // max(total, 1)}%", "info")
+                if what == "connecting":
+                    row.bar.setMaximum(0)   # busy animation until data flows
+                    set_badge(row.badge, "Connecting…", "info")
+                else:
+                    row.bar.setMaximum(max(total, 1))
+                    row.bar.setValue(done)
+                    pct = done * 100 // max(total, 1)
+                    size = f"  {done / 1e9:.1f} / {total / 1e9:.1f} GB" if total >= 1e9 else ""
+                    set_badge(row.badge, f"{what.capitalize()} {pct}%{size}", "info")
         elif kind == "dl-done":
             key, err = p
             self.jobs.pop(key, None)
@@ -1204,6 +1210,21 @@ def selftest(out: Path) -> int:
         w.set_setting = lambda key, value, then=None: None
         lines.append(f"window ok; build badge '{w.build_badge.text()}'; summary '{w.summary.text()}'")
         lines.append(f"tray available {QSystemTrayIcon.isSystemTrayAvailable()}")
+        if "--nettest" in sys.argv:   # network path check, run as this exe (VPN split tunnels match by name)
+            import socket
+            import time
+            import urllib.request
+            t = time.perf_counter()
+            s = socket.create_connection(("huggingface.co", 443), timeout=60)
+            fam = "IPv6" if s.family == socket.AF_INET6 else "IPv4"
+            s.close()
+            lines.append(f"connect huggingface.co: {fam} in {time.perf_counter() - t:.2f}s")
+            m = models.by_key("plamo-3-0.8b") or models.catalog()[0]
+            t = time.perf_counter()
+            req = urllib.request.Request(m.url, headers={"User-Agent": models.USER_AGENT, "Range": "bytes=0-1048575"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                n = len(r.read())
+            lines.append(f"model download: first {n} bytes in {time.perf_counter() - t:.2f}s (HTTP {r.status})")
     except Exception:
         ok = False
         lines.append(traceback.format_exc())
@@ -1212,6 +1233,8 @@ def selftest(out: Path) -> int:
 
 
 def main():
+    from . import net
+    net.install()
     if "--selftest" in sys.argv:
         i = sys.argv.index("--selftest")
         return selftest(Path(sys.argv[i + 1]) if len(sys.argv) > i + 1 else LOGS / "selftest.txt")

@@ -4,7 +4,9 @@
   #define AppVersion "0.0.0"
 #endif
 #define AppName "Shinobi NEXUS Translator"
-#define AppExe "ShinobiNexusTranslator.exe"
+#define AppExe "Shinobi NEXUS Translator.exe"
+; ShinobiNexusTranslator.exe (next to it) only makes the Fast launch request: the name VPN split
+; tunnels match. Opened directly, it opens the app.
 
 [Setup]
 AppId={{8F2C5E1A-4B7D-4E39-9A61-3C0D2B7E5F14}
@@ -43,6 +45,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[InstallDelete]
+; program files from an earlier version (never user data, which lives in %LOCALAPPDATA%)
+Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "portable.txt"; Flags: ignoreversion recursesubdirs createallsubdirs

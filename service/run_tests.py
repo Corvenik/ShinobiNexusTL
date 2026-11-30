@@ -345,6 +345,61 @@ class DmmLaunch(unittest.TestCase):
                 self.assertIn(why, str(cm.exception))
 
 
+class HappyEyeballs(unittest.TestCase):
+    def test_black_holed_first_address_does_not_stall(self):
+        # Real bug (v1.0.1): a VPN-tunneled app's IPv6 SYNs went nowhere, and the model download sat at 0%
+        # while Python waited the full timeout on each of 8 IPv6 addresses before trying IPv4.
+        import socket
+        import time
+        from tlsvc import net
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(4)
+        port = server.getsockname()[1]
+        real = socket.getaddrinfo
+        socket.getaddrinfo = lambda *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", port)),   # TEST-NET-1: never answers
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+        try:
+            t = time.perf_counter()
+            s = net.create_connection(("example.invalid", port), timeout=20)
+            elapsed = time.perf_counter() - t
+            self.assertEqual(s.getpeername()[0], "127.0.0.1")
+            self.assertLess(elapsed, 3)
+            self.assertEqual(s.gettimeout(), 20)                                 # caller's timeout kept for reads
+            s.close()
+            s = net.create_connection(("example.invalid", port), timeout=object())  # urllib3's sentinel
+            s.close()
+        finally:
+            socket.getaddrinfo = real
+            server.close()
+
+    def test_all_addresses_failing_raises(self):
+        import socket
+        from tlsvc import net
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()                                                            # nothing listens there now
+        with self.assertRaises(OSError):
+            net.create_connection(("127.0.0.1", port), timeout=3)
+
+
+class DmmHelperAnswer(unittest.TestCase):
+    def test_parse(self):
+        import json
+        from tlsvc.dmm import LaunchUnavailable, parse_helper_output
+        good = json.dumps({"ok": True, "argv": ["C:/g/ShinoviNexus.exe", "/a=1"], "cwd": "C:/g", "exe": "ShinoviNexus.exe"})
+        plan = parse_helper_output(b"noise\n" + good.encode() + b"\n")
+        self.assertEqual(plan.argv[1:], ["/a=1"])
+        self.assertNotIn("/a=1", repr(plan))
+        for bad, why in ((b"", "no answer"), (b'{"ok": false, "reason": "login expired"}', "login expired"),
+                         (b'{"ok": true, "argv": []}', "unexpected"), (b"\xff\xfe", "no answer")):
+            with self.assertRaises(LaunchUnavailable) as cm:
+                parse_helper_output(bad)
+            self.assertIn(why, str(cm.exception))
+
+
 class LiveDictionaryOnly(unittest.TestCase):
     def test_records_misses_without_translating(self):
         import time

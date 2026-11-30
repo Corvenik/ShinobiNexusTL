@@ -20,6 +20,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 
 def main():
+    from tlsvc import net
+    net.install()
     ap = argparse.ArgumentParser()
     ap.add_argument("--play", action="store_true")
     ap.add_argument("--prepare", action="store_true")

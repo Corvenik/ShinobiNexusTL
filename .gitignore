@@ -14,6 +14,7 @@
 !/build/prepare.py
 !/build/ShinobiNexusTL.spec
 !/build/installer.iss
+!/build/check_helper.py
 !/build/requirements-build.txt
 
 __pycache__/

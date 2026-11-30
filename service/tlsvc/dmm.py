@@ -181,6 +181,43 @@ def check_response(value, game_dir: Path, installed_version, admin: bool) -> Lau
     return LaunchPlan([str(path)] + [a for a in args.split(" ") if a], str(game_dir), exe, str(latest or ""))
 
 
+HELPER = "ShinobiNexusTranslator.exe"   # the name VPN split-tunnel rules match (see service/dmm_helper.py)
+
+
+def parse_helper_output(stdout: bytes) -> LaunchPlan:
+    """Read the helper's one JSON line; anything unexpected means 'use the official launch'."""
+    try:
+        out = json.loads(stdout.decode("utf-8").strip().splitlines()[-1])
+    except (ValueError, IndexError, UnicodeDecodeError):
+        raise LaunchUnavailable("the Fast launch helper gave no answer") from None
+    if not isinstance(out, dict) or not out.get("ok"):
+        reason = out.get("reason") if isinstance(out, dict) else None
+        raise LaunchUnavailable(str(reason or "the Fast launch helper failed"))
+    argv = out.get("argv")
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        raise LaunchUnavailable("the Fast launch helper gave an unexpected answer")
+    return LaunchPlan(argv, str(out.get("cwd") or ""), str(out.get("exe") or ""), str(out.get("version") or ""))
+
+
+def plan_launch_isolated(game_dir: Path, timeout=45) -> LaunchPlan:
+    """plan_launch() run by the helper exe, so a VPN split tunnel can catch only that request.
+    From source (no helper exe) it runs in this process."""
+    import subprocess
+    import sys
+    helper = Path(sys.executable).with_name(HELPER)
+    if not getattr(sys, "frozen", False) or not helper.exists() or helper.resolve() == Path(sys.executable).resolve():
+        return plan_launch(game_dir)
+    try:
+        r = subprocess.run([str(helper), "--fast-launch-plan", str(game_dir or "")], stdin=subprocess.DEVNULL,
+                           capture_output=True,
+                           timeout=timeout, creationflags=0x08000000)   # CREATE_NO_WINDOW
+    except subprocess.TimeoutExpired:
+        raise LaunchUnavailable("DMM's launch server didn't answer in time") from None
+    except OSError:
+        raise LaunchUnavailable("the Fast launch helper couldn't start") from None
+    return parse_helper_output(r.stdout)
+
+
 def plan_launch(game_dir: Path, timeout=20) -> LaunchPlan:
     """Return the silent-launch plan, or raise LaunchUnavailable with a reason the user can read."""
     cnf_dir, installed_version = installed_game()

@@ -85,6 +85,8 @@ def download(m: Model, progress=None, cancel=None):
     m.path.parent.mkdir(parents=True, exist_ok=True)
     part = m.path.with_name(m.path.name + ".part")
     have = part.stat().st_size if part.exists() else 0
+    if progress:
+        progress("connecting", have, m.size)
     req = urllib.request.Request(m.url, headers={"User-Agent": USER_AGENT})
     if have:
         req.add_header("Range", f"bytes={have}-")

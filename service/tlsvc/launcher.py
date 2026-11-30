@@ -277,7 +277,7 @@ class Controller:
         if mode == "dmm" and not self.test_launch_cmd:
             self.emit("status", "Starting the game with your DMM login...")
             try:
-                plan = dmm.plan_launch(gdir)
+                plan = dmm.plan_launch_isolated(gdir)
             except dmm.LaunchUnavailable as e:
                 self.emit("log", f"Silent launch not possible ({e}); using DMM Game Player instead")
             else:
