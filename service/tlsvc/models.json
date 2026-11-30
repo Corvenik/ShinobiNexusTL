@@ -1,0 +1,25 @@
+{
+ "_comment": "Pinned GGUF downloads (repo revision + SHA-256). Same pins as DanteTL v0.1.7's curated list, plus Gemma 4 E2B from its Gemma backend. style: chat = instruction model via /v1/chat/completions; plamo = PLaMo 3 Translate native prompt via /completion.",
+ "models": [
+  {"key": "gemma-4-e2b", "name": "Gemma 4 E2B", "note": "Start here: balance of speed and game terminology.",
+   "repo": "google/gemma-4-E2B-it-qat-q4_0-gguf", "revision": "675cff42a74c774d6cb76f76d8eacb49b48c9b93",
+   "file": "gemma-4-E2B_q4_0-it.gguf", "size": 3349516256,
+   "sha256": "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634", "style": "chat", "dir": "gemma-4-E2B-it-qat-q4_0"},
+  {"key": "gemma-4-e4b", "name": "Gemma 4 E4B", "note": "Better game terminology, more memory. Quality-checked in this project.",
+   "repo": "google/gemma-4-E4B-it-qat-q4_0-gguf", "revision": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
+   "file": "gemma-4-E4B_q4_0-it.gguf", "size": 5154941280,
+   "sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee", "style": "chat", "dir": "gemma-4-E4B-it-qat-q4_0"},
+  {"key": "plamo-3-2b", "name": "PLaMo 3 Translate 2B", "note": "Fast for dialogue. Mixed results for stats and game terms; no glossary.",
+   "repo": "pfnet/plamo-3-translate-2b-GGUF", "revision": "4f672106b847200bfdc0f6af6c321cd94eba1aed",
+   "file": "plamo-3-translate-2b-Q4_K_M.gguf", "size": 1807203040,
+   "sha256": "1ffd9073afcc70e35ccc942428aa2b73d7aa2b9ea779bf504b775369e0276c13", "style": "plamo", "dir": "plamo-3-translate-2b"},
+  {"key": "plamo-3-0.8b", "name": "PLaMo 3 Translate 0.8B", "note": "Smallest download. Fast, weaker phrasing; no glossary.",
+   "repo": "pfnet/plamo-3-translate-0.8b-GGUF", "revision": "1cf96ae02133958a20074bfdfab76517bb737d00",
+   "file": "plamo-3-translate-0.8b-Q4_K_M.gguf", "size": 573126848,
+   "sha256": "70891ec70dc7ab4205745a38307867c2881b99239f20327927633abfe4bc9ec6", "style": "plamo", "dir": "plamo-3-translate-0.8b"},
+  {"key": "qwen3.5-4b", "name": "Qwen3.5 4B", "note": "Alternative wording; slower.",
+   "repo": "unsloth/Qwen3.5-4B-GGUF", "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+   "file": "Qwen3.5-4B-Q4_K_M.gguf", "size": 2740937888,
+   "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "style": "chat", "dir": "qwen3.5-4b"}
+ ]
+}

@@ -1,0 +1,8 @@
+{
+ "200903d8c9ca579dc4c5e2dc4eca5e16ec368ce776163f3d4e039b4235245da7": {
+  "unity": "6000.3.23f1 (09d2ecc7fb28)",
+  "metadata": 39,
+  "validated_at": "2026-11-30T16:18:16",
+  "note": "Stage 1 native-hook PoC on a byte-identical sandbox copy (2026-11-30)"
+ }
+}

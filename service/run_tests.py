@@ -1,0 +1,378 @@
+""".venv\\Scripts\\python.exe -I service\\run_tests.py"""
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from tlsvc import xunity  # noqa: E402
+from tlsvc.db import TM  # noqa: E402
+from tlsvc.glossary import Glossary  # noqa: E402
+from tlsvc.protect import protect, restore  # noqa: E402
+from tlsvc.providers import unwrap_quotes  # noqa: E402
+
+TRICKY = [
+    "閉じる",
+    "ID または トークン を正しく設定できないため、\nDMM GAME PLAYER からゲームを再起動してください。",
+    "a=b\\c",
+    "see https://example.com//x",
+    "100%3D off",
+    "<size=60><style=\"OR_01\">ご注意</style></size>\n本文",
+    "残り{0}回 / {1:N0}pt {{literal}}",
+    "\u3000全角スペース\r\nCRLF",
+]
+
+
+class XUnityFormat(unittest.TestCase):
+    def test_round_trip(self):
+        for s in TRICKY:
+            self.assertEqual(xunity.decode(xunity.line(s, s + " EN")), [s, s + " EN"], s)
+
+    def test_comment_and_invalid(self):
+        self.assertIsNone(xunity.decode("// comment"))
+        self.assertIsNone(xunity.decode("a=b=c"))
+        self.assertEqual(xunity.decode("key=value // trailing"), ["key", "value "])
+
+    def test_matches_probe_parser(self):
+        probe_py = HERE.parent / "tools" / "native_hook_probe" / "probe.py"
+        if not probe_py.exists():
+            self.skipTest("research tools not in this checkout")
+        spec = importlib.util.spec_from_file_location("probe", probe_py)
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        for s in TRICKY:
+            ln = xunity.line(s, "x")
+            self.assertEqual(probe.decode_xunity_line(ln), xunity.decode(ln), s)
+
+
+class Protect(unittest.TestCase):
+    SRC = "<size=60><style=\"OR_01\">ご注意</style></size>\n残り{0}回</voffset>"
+
+    def test_mask_and_restore(self):
+        masked, toks = protect(self.SRC)
+        # adjacent tags merge into one marker; format items stay separate
+        self.assertEqual(toks, ["<size=60><style=\"OR_01\">", "</style></size>", "{0}", "</voffset>"])
+        self.assertEqual(masked, "⟦0⟧ご注意⟦1⟧\n残り⟦2⟧回⟦3⟧")
+        out, errors, warnings = restore(self.SRC, "⟦0⟧Caution⟦1⟧\n⟦2⟧ left⟦3⟧", toks)
+        self.assertEqual(errors, [])
+        self.assertEqual(out, "<size=60><style=\"OR_01\">Caution</style></size>\n{0} left</voffset>")
+
+    def test_detects_damage(self):
+        _, toks = protect(self.SRC)
+        _, errors, _ = restore(self.SRC, "⟦0⟧Caution\n⟦2⟧ left⟦3⟧", toks)  # dropped ⟦1⟧
+        self.assertTrue(errors)
+        _, errors, _ = restore(self.SRC, "⟦1⟧Caution⟦0⟧\n⟦2⟧ left⟦3⟧", toks)  # tags reordered
+        self.assertTrue(any("order" in e for e in errors))
+        _, errors, warnings = restore(self.SRC, "⟦0⟧Caution⟦1⟧ ⟦2⟧ left⟦3⟧", toks)  # newline lost
+        self.assertEqual(errors, [])
+        self.assertTrue(warnings)
+
+    def test_merged_heading_pair(self):
+        # Real Gemma output from the launcher test: heading placed outside its (merged) style tags.
+        _, toks = protect(self.SRC)
+        _, errors, _ = restore(self.SRC, "⟦0⟧ ⟦1⟧Important Notice\n⟦2⟧ left⟦3⟧", toks)
+        self.assertTrue(any("wrap no text" in e for e in errors))
+
+    def test_highlight_must_keep_wrapping_text(self):
+        # Real Gemma output from the first quality check: the red highlight ended up wrapping a space.
+        src = '<style="RD_01">数字／アルファベット大文字／小文字のいずれかが不足しています</style>'
+        _, toks = protect(src)
+        _, errors, _ = restore(src, "A number, uppercase letter, or lowercase letter is missing ⟦0⟧ ⟦1⟧", toks)
+        self.assertTrue(any("wrap no text" in e for e in errors))
+        _, errors, _ = restore(src, "⟦0⟧A number, uppercase or lowercase letter is missing⟦1⟧", toks)
+        self.assertEqual(errors, [])
+        _, errors, _ = restore(self.SRC, "⟦0⟧Caution⟦1⟧\n⟦2⟧ left⟦3⟧", protect(self.SRC)[1])  # stray </voffset>: fine
+        self.assertEqual(errors, [])
+
+    def test_placeholders_may_move(self):
+        src = "{0}は{1}を手に入れた"
+        _, toks = protect(src)
+        _, errors, _ = restore(src, "⟦1⟧ obtained by ⟦0⟧", toks)
+        self.assertEqual(errors, [])
+
+    def test_quotes(self):
+        self.assertEqual(unwrap_quotes("閉じる", '"Close"'), "Close")
+        self.assertEqual(unwrap_quotes("「行くよ！」", "“Let's go!”"), "“Let's go!”")
+
+
+class Memory(unittest.TestCase):
+    def test_status_ladder_and_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            tm = TM(Path(d) / "t.sqlite")
+            e = tm.add_source("閉じる", "sheet", "Common/1")
+            self.assertTrue(tm.set_translation(e, "Close", "final", "claude:x"))
+            self.assertFalse(tm.set_translation(e, "Shut", "provisional", "llamacpp:y"))   # no downgrade
+            self.assertTrue(tm.set_translation(e, "Close!", "locked", "manual"))
+            self.assertFalse(tm.set_translation(e, "Close", "final", "claude:x"))         # locked
+            self.assertTrue(tm.set_translation(e, "Close", "locked", "manual"))           # manual may edit
+            self.assertEqual([h["new_translation"] for h in tm.history(e)], ["Close", "Close!", "Close"])
+            tm.add_source("閉じる", "prefab", "bundleA")                                  # same key, new place
+            self.assertEqual(len(tm.occurrences(e)), 2)
+            with self.assertRaises(ValueError):                                            # empty is never stored
+                tm.set_translation(e, "  ", "final", "claude:x")
+            tm.con.close()
+
+
+class Templates(unittest.TestCase):
+    def test_numbers_and_tags(self):
+        from tlsvc.templating import fill, templatize
+        self.assertEqual(templatize("残り3回"), ("残り{0}回", ["3"]))
+        self.assertEqual(templatize("12/25 18:00まで"), ("{0}/{1} {2}:{3}まで", ["12", "25", "18", "00"]))
+        self.assertIsNone(templatize("閉じる"))
+        self.assertIsNone(templatize("残り{0}回"))                    # already a format string
+        # digits inside tags are attributes (real bug from the first end-to-end test)
+        tpl = templatize('<size=60><style="OR_01">ご注意</style></size>3回')
+        self.assertEqual(tpl, ('<size=60><style="OR_01">ご注意</style></size>{0}回', ["3"]))
+        self.assertIsNone(templatize('<size=60><style="OR_01">ご注意</style></size>'))
+        self.assertEqual(fill("{0} left", ["１２"]), "12 left")       # full-width digits -> ASCII
+
+
+class GlossaryTests(unittest.TestCase):
+    def test_longest_first_and_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "g.tsv"
+            p.write_text("ja\ten\n忍法\tNinja Art\n秘伝忍法\tSecret Ninja Art\n", encoding="utf-8")
+            g = Glossary(p)
+            m = g.matches("秘伝忍法を使う")
+            self.assertEqual([t.en for t in m], ["Secret Ninja Art"])
+            self.assertEqual(Glossary.check("Use the secret ninja art", m), [])
+            self.assertTrue(Glossary.check("Use the hidden technique", m))
+
+
+LEGACY_V1 = """
+CREATE TABLE entries (id INTEGER PRIMARY KEY, source TEXT NOT NULL UNIQUE, translation TEXT,
+  status TEXT NOT NULL DEFAULT 'new', provider TEXT, model TEXT, glossary_version TEXT, checks TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE occurrences (entry_id INTEGER NOT NULL, origin TEXT NOT NULL, ref TEXT NOT NULL, context TEXT,
+  client_version TEXT, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, UNIQUE(entry_id, origin, ref));
+CREATE TABLE history (id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL, old_translation TEXT, new_translation TEXT,
+  old_status TEXT, new_status TEXT, actor TEXT NOT NULL, note TEXT, at TEXT NOT NULL);
+CREATE INDEX ix_entries_status ON entries(status);
+INSERT INTO entries VALUES (1, '閉じる', 'Close', 'locked', NULL, NULL, NULL, NULL, 't', 't');
+INSERT INTO entries VALUES (2, '開く', 'Open', 'provisional', 'llamacpp', 'gemma', 'g1', '{"seconds": 1}', 't', 't');
+INSERT INTO entries VALUES (3, '戻る', NULL, 'new', NULL, NULL, NULL, '{"errors": ["x"]}', 't', 't');
+INSERT INTO entries VALUES (4, '進む', NULL, 'new', NULL, NULL, NULL, NULL, 't', 't');
+INSERT INTO history VALUES (1, 1, NULL, 'Close', 'new', 'locked', 'manual', NULL, 't');
+"""
+
+
+class MemoryV2(unittest.TestCase):
+    def test_migration_keeps_everything_and_backs_up(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "tm.sqlite"
+            con = sqlite3.connect(p)
+            con.executescript(LEGACY_V1)
+            con.commit()
+            con.close()
+            tm = TM(p)
+            self.assertTrue((Path(d) / "tm.v1-backup.sqlite").exists())
+            self.assertEqual(tm.lookup("閉じる")["translation"], "Close")
+            self.assertEqual(tm.lookup("閉じる")["status"], "locked")
+            self.assertEqual(tm.lookup("開く")["model"], "gemma")
+            self.assertEqual(tm.lookup("戻る")["status"], "new")            # failed checks kept, still untranslated
+            self.assertEqual(tm.stats(), {"locked": 1, "provisional": 1, "new": 2})
+            self.assertEqual([r["source"] for r in tm.pending()], ["戻る", "進む"])
+            self.assertEqual(tm.history(1)[0]["lang"], "en")
+            self.assertFalse(tm.set_translation(1, "Shut", "final", "claude:x"))   # lock survives migration
+            tm.close()
+            tm = TM(p)                                                         # second open: no-op
+            self.assertEqual(tm.stats()["locked"], 1)
+            tm.close()
+
+    def test_languages_are_independent(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "tm.sqlite"
+            en, fr = TM(p, "en"), TM(p, "fr")
+            e = en.add_source("閉じる", "sheet", "Common/1")
+            en.set_translation(e, "Close", "locked", "manual")
+            en.commit()
+            self.assertEqual(fr.lookup("閉じる")["status"], "new")
+            self.assertTrue(fr.set_translation(e, "Fermer", "provisional", "llamacpp:g"))
+            fr.commit()
+            self.assertEqual(en.lookup("閉じる")["translation"], "Close")
+            self.assertEqual([r["source"] for r in fr.translated()], ["閉じる"])
+            fr.set_checks(e, {"errors": ["later failure"]})                   # never clears a translation
+            self.assertEqual(fr.lookup("閉じる")["translation"], "Fermer")
+            en.close()
+            fr.close()
+
+
+class Languages(unittest.TestCase):
+    def test_only_renderable_and_plamo_codes(self):
+        from tlsvc import prompts
+        from tlsvc.languages import LANGUAGES, get
+        codes = [l.code for l in LANGUAGES]
+        for missing in ("ko", "zh-hans", "vi", "th", "ar"):
+            self.assertNotIn(missing, codes)
+        self.assertEqual(get("pt-BR").plamo, "")
+        self.assertEqual(get("xx").code, "en")
+        self.assertIn("Japanese-to-French", prompts.system(get("fr")))
+        msg = prompts.user_message("⟦0⟧閉じる⟦1⟧", "sheet", "Common/1", [], get("de"), source="<b>閉じる</b>")
+        self.assertIn("about 6 German characters", msg)                       # visible text only: tags take no space
+        self.assertIn("about 16 English", prompts.length_hint("アイテムを使用する", get("en")) or "")
+        self.assertIsNone(prompts.length_hint("<size=60></size>", get("en")))
+        self.assertIsNone(prompts.length_hint("一行目\n二行目", get("en")))
+
+
+class FakeProvider:
+    def __init__(self, code, answer):
+        from tlsvc.languages import get
+        self.target, self.answer, self.calls = get(code), answer, []
+        self.name, self.model = "fake", "m"
+
+    def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None, source=None):
+        self.calls.append({"masked": masked, "source": source, "max_tokens": max_tokens})
+        return self.answer
+
+
+class PipelineLanguages(unittest.TestCase):
+    def test_glossary_check_only_for_english(self):
+        from tlsvc import pipeline
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d) / "g.tsv"
+            g.write_text("ja\ten\n忍法\tNinja Art\n", encoding="utf-8")
+            gl = Glossary(g)
+            fr = FakeProvider("fr", "Utiliser l'art ninja")
+            text, checks = pipeline.translate(fr, gl, "忍法を使う", "sheet", "x")
+            self.assertEqual((text, checks["warnings"]), ("Utiliser l'art ninja", []))
+            self.assertEqual(fr.calls[0]["source"], "忍法を使う")
+            en = FakeProvider("en", "Use the hidden technique")
+            _, checks = pipeline.translate(en, gl, "忍法を使う", "sheet", "x")
+            self.assertTrue(checks["warnings"])
+
+
+class CloudProviders(unittest.TestCase):
+    def test_claude_decoding(self):
+        from tlsvc.cloud.providers import _claude_fallbacks, claude_decoding
+        self.assertEqual(claude_decoding("claude-opus-5-5"), {"output_config": {"effort": "low"}})
+        self.assertEqual(claude_decoding("claude-sonnet-5-5")["thinking"], {"type": "between_tools"})
+        self.assertEqual(claude_decoding("claude-haiku-5-5")["thinking"], {"type": "disabled"})
+        caps = {"thinking": {"types": {"disabled": {"supported": True}}}, "effort": {"low": {"supported": True}}}
+        self.assertEqual(claude_decoding("claude-future", caps), {"thinking": {"type": "disabled"}, "output_config": {"effort": "low"}})
+        self.assertTrue(_claude_fallbacks("claude-opus-5-5"))
+        self.assertFalse(_claude_fallbacks("claude-haiku-5-5"))
+
+    def test_completion_parsing(self):
+        from tlsvc.cloud.providers import _completion_text
+        from tlsvc.providers import EmptyOutput
+        ok = {"choices": [{"finish_reason": "stop", "message": {"content": "Close"}}]}
+        self.assertEqual(_completion_text(ok), "Close")
+        for bad in ({"choices": [{"finish_reason": "length", "message": {"content": "Clo"}}]},
+                    {"choices": [{"finish_reason": "stop", "message": {"content": "", "refusal": "no"}}]}):
+            with self.assertRaises(EmptyOutput):
+                _completion_text(bad)
+
+    def test_budget_limit(self):
+        from tlsvc.cloud.providers import Budget
+        from tlsvc.providers import ProviderError
+        b = Budget(per_minute=100, limit=2)
+        b.admit()
+        b.admit()
+        with self.assertRaises(ProviderError):
+            b.admit()
+
+    def test_chatgpt_stream_and_callback(self):
+        import json
+        from tlsvc.cloud.chatgpt import _SSE, _callback
+        from tlsvc.providers import EmptyOutput
+        done = {"type": "response.completed", "response": {"status": "completed", "output": [
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Close"}]}]}}
+        s = _SSE()
+        raw = b"event: x\ndata: " + json.dumps({"type": "response.output_text.delta"}).encode() + b"\n\n"
+        raw += b"data: " + json.dumps(done).encode() + b"\n\n"
+        s.feed(raw[:17])
+        s.feed(raw[17:])
+        self.assertEqual(s.finish(), "Close")
+        with self.assertRaises(EmptyOutput):
+            _SSE().finish()                                                    # partial stream is never used
+        self.assertEqual(_callback("/auth/callback?code=c&state=abc", "abc")["code"], "c")
+        for bad in ("/auth/callback?code=c&state=abd", "/other?state=abc", "/auth/callback?state=abc&state=abc"):
+            with self.assertRaises(ValueError):
+                _callback(bad, "abc")
+
+    def test_ollama_urls(self):
+        from tlsvc.cloud.ollama import is_remote, normalize_url
+        self.assertEqual(normalize_url(""), "http://127.0.0.1:11434")
+        self.assertEqual(normalize_url("192.168.1.5:11434/"), "http://192.168.1.5:11434")
+        self.assertFalse(is_remote("http://localhost:11434"))
+        self.assertTrue(is_remote("http://192.168.1.5:11434"))
+        with self.assertRaises(ValueError):
+            normalize_url("http://user:pw@host")
+
+    def test_disclosure(self):
+        from tlsvc.engine import disclosure
+        self.assertIsNone(disclosure({"engine": "local"}))
+        self.assertIsNone(disclosure({"engine": "cloud", "cloud_provider": "ollama", "ollama_url": "127.0.0.1:11434"}))
+        self.assertIn("Billed", disclosure({"engine": "cloud", "cloud_provider": "claude"}))
+        self.assertIn("server at", disclosure({"engine": "cloud", "cloud_provider": "ollama", "ollama_url": "10.0.0.2"}))
+
+
+class DmmLaunch(unittest.TestCase):
+    def test_token_file_round_trip(self):
+        import json
+        import os
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from tlsvc.dmm import LaunchUnavailable, decrypt_token_file
+        key, nonce = os.urandom(32), os.urandom(12)
+        blob = b"v10" + nonce + AESGCM(key).encrypt(nonce, json.dumps({"accessToken": "t"}).encode(), None)
+        self.assertEqual(decrypt_token_file(blob, key), {"accessToken": "t"})
+        with self.assertRaises(LaunchUnavailable):
+            decrypt_token_file(blob, os.urandom(32))
+        with self.assertRaises(LaunchUnavailable):
+            decrypt_token_file(b"v11" + blob[3:], key)
+
+    def test_response_checks(self):
+        from tlsvc.dmm import LaunchUnavailable, check_response
+        with tempfile.TemporaryDirectory() as d:
+            gdir = Path(d)
+            (gdir / "ShinoviNexus.exe").write_bytes(b"")
+            good = {"result_code": 100, "data": {"exec_file_name": "ShinoviNexus.exe", "execute_args": "/a=1 /b=2",
+                                                 "latest_version": "1.0.2", "is_administrator": False}}
+            plan = check_response(good, gdir, "1.0.2", admin=False)
+            self.assertEqual(plan.argv[1:], ["/a=1", "/b=2"])
+            self.assertNotIn("/a=1", repr(plan))                               # session args never in reprs/logs
+            cases = [({"result_code": 203}, "refused"),
+                     ({**good, "data": {**good["data"], "latest_version": "1.0.3"}}, "update"),
+                     ({**good, "data": {**good["data"], "is_administrator": True}}, "administrator"),
+                     ({**good, "data": {**good["data"], "drm_auth_token": "x"}}, "DRM"),
+                     ({**good, "data": {**good["data"], "exec_file_name": "..\\evil.exe"}}, "file name")]
+            for value, why in cases:
+                with self.assertRaises(LaunchUnavailable) as cm:
+                    check_response(value, gdir, "1.0.2", admin=False)
+                self.assertIn(why, str(cm.exception))
+
+
+class LiveDictionaryOnly(unittest.TestCase):
+    def test_records_misses_without_translating(self):
+        import time
+        from tlsvc import live as live_mod
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "tm.sqlite"
+            tm = TM(p, "en")
+            e = tm.add_source("閉じる", "sheet", "x")
+            tm.set_translation(e, "Close", "locked", "manual")
+            tm.close()
+            old_path, old_sessions = live_mod.TM_PATH, live_mod.SESSIONS
+            live_mod.TM_PATH, live_mod.SESSIONS = p, Path(d) / "sessions"
+            try:
+                replies = []
+                lt = live_mod.LiveTranslator(None, lambda s, t: replies.append((s, t)), lambda *a: None, lang="en")
+                lt.start()
+                lt.miss("閉じる", "t", "c1")
+                lt.miss("新しい文", "t", "c2")
+                time.sleep(0.5)
+                lt.stop()
+            finally:
+                live_mod.TM_PATH, live_mod.SESSIONS = old_path, old_sessions
+            self.assertEqual(replies, [("閉じる", "Close")])
+            self.assertEqual(lt.stats["untranslated"], 1)
+            tm = TM(p, "en")
+            self.assertEqual(tm.lookup("新しい文")["status"], "new")              # remembered for later
+            tm.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

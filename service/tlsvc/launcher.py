@@ -1,0 +1,366 @@
+"""One play session: translation engine -> live translator -> game launch -> hook -> cleanup.
+
+Events go to emit(kind, payload): log, status, progress, stats, build, error, finished.
+Launch modes (settings["launch_mode"]):
+  dmm           silent launch with DMM Game Player's saved login (FastLauncher method), falling
+                back to the official DMM launch whenever that isn't possible (default)
+  dmm-official  always the official launch through DMM Game Player, then attach
+  direct        test copy of the game, no login
+"""
+import json
+import subprocess
+import threading
+import time
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+from . import dmm, game, pipeline, xunity
+from .db import RANK, TM
+from .engine import Engine
+from .glossary import Glossary
+from .hook import HookSession
+from .live import LiveTranslator
+from .paths import GLOSSARY, LOGS, SANDBOX_EXE, SETTINGS, TM_PATH, export_path
+
+DEFAULTS = {
+    "engine": "local",               # local | cloud | dictionary
+    "model": "gemma-4-e4b",          # local model key (models.json)
+    "cloud_provider": "claude",
+    "cloud_model": {},               # provider -> model id
+    "ollama_url": "http://127.0.0.1:11434",
+    "chatgpt_account": "",
+    "cloud_limit": 1000,             # cloud requests per play session
+    "cloud_rpm": 120,
+    "target_lang": "en",
+    "game_dir": "",                  # empty = the folder DMM Game Player installed the game in
+    "launch_mode": "dmm",
+    "direct_exe": str(SANDBOX_EXE),
+    "gpu_layers": 99,
+    "ctx": 8192,
+    "fit_text": True,                # wrap/auto-size translated text that would overflow its box
+    "close_with_game": True,
+    "allow_new_engine": False,       # hook a Unity/IL2CPP version never validated before
+}
+
+
+def load_settings():
+    s = dict(DEFAULTS)
+    try:
+        s.update(json.loads(SETTINGS.read_text(encoding="utf-8-sig")))
+    except (OSError, ValueError):
+        pass
+    return s
+
+
+def save_settings(s):
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s, indent=1, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(SETTINGS)
+
+
+def game_dir(settings):
+    """The game folder: the user's choice if it holds the game, else DMM Game Player's install."""
+    chosen = settings.get("game_dir")
+    if chosen and (Path(chosen) / game.EXE).exists():
+        return Path(chosen)
+    found = game.dmm_install_dir()
+    return found if found and (found / game.EXE).exists() else None
+
+
+def dictionary_pairs(lang="en"):
+    tm = TM(TM_PATH, lang)
+    try:
+        return [[r["source"], r["translation"]] for r in tm.translated(RANK["provisional"])]
+    finally:
+        tm.close()
+
+
+def export_dictionary(lang="en"):
+    tm = TM(TM_PATH, lang)
+    try:
+        rows = tm.translated(RANK["provisional"])
+        out = export_path(lang)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        body = [f"// Exported {datetime.now():%Y-%m-%d %H:%M} ({len(rows)} entries, {lang}). "
+                "Edit via the translation memory, not here."]
+        body += [xunity.line(r["source"], r["translation"]) for r in rows]
+        out.write_text("\n".join(body) + "\n", encoding="utf-8")
+        return len(rows)
+    finally:
+        tm.close()
+
+
+def memory_counts(lang="en"):
+    tm = TM(TM_PATH, lang)
+    try:
+        return tm.stats()
+    finally:
+        tm.close()
+
+
+class Controller:
+    def __init__(self, emit):
+        self._emit = emit
+        self.settings = load_settings()
+        self.cancel = threading.Event()
+        self.thread = None
+        self.test_force_live = set()   # test only: withheld from dictionary and memory
+        self.test_launch_cmd = None    # test only: replaces the DMM launch (simulates "someone else starts the game")
+        LOGS.mkdir(parents=True, exist_ok=True)
+        self._logf = open(LOGS / "launcher.log", "a", encoding="utf-8")
+
+    # ---------- plumbing ----------
+    def emit(self, kind, payload=None):
+        if kind in ("log", "error", "status"):
+            self._logf.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} [{kind}] {payload}\n")
+            self._logf.flush()
+        self._emit(kind, payload)
+
+    def busy(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def _run(self, target):
+        if self.busy():
+            return False
+        self.cancel.clear()
+        self.thread = threading.Thread(target=target, name=target.__name__, daemon=True)
+        self.thread.start()
+        return True
+
+    def play(self):
+        return self._run(self._play)
+
+    def prepare(self):
+        return self._run(self._prepare)
+
+    def stop(self):
+        self.cancel.set()
+
+    def _progress(self, what, done, total):
+        self.emit("progress", (what, done, total))
+
+    # ---------- play ----------
+    def _play(self):
+        s = self.settings
+        lang = s.get("target_lang", "en")
+        engine = live = hook = None
+        pid, closed = None, False
+        agent = {}
+        try:
+            mode = s["launch_mode"]
+            gdir = Path(s["direct_exe"]).parent if mode == "direct" or self.test_launch_cmd else game_dir(s)
+            if not gdir or not (gdir / game.EXE).exists():
+                raise RuntimeError("Shinobi NEXUS isn't installed (or choose its folder under Game)")
+            self.emit("status", "Checking the game version...")
+            info = game.build_info(gdir)
+            verdict = game.check_build(info)
+            self.emit("build", {"info": info, "verdict": verdict})
+            hook_allowed = verdict != "new-engine" or s["allow_new_engine"]
+            if not hook_allowed:
+                self.emit("error", f"The game moved to a new engine version ({info['unity']}, metadata "
+                                   f"v{info['metadata']}). Translation is off for safety until it's checked.")
+
+            pairs = []
+            if hook_allowed:
+                engine = Engine(s, self.emit, self._progress, self.cancel)
+                prov = engine.start()
+
+                def reply(source, translation):
+                    if hook is not None:
+                        hook.post({"type": "tr", "source": source, "translation": translation})
+
+                live = LiveTranslator(prov, reply, self.emit, skip_memory=self.test_force_live, lang=lang)
+                live.start()
+
+                def on_message(p):
+                    kind = p.get("kind")
+                    if kind == "miss" and live is not None:
+                        live.miss(p["text"], p.get("via", ""), p.get("comp", ""))
+                    elif kind == "stats":
+                        agent.update(p)
+                    elif kind == "ready":
+                        self.emit("log", f"Hook ready: {len(p.get('kinds', []))} text systems, dictionary {p.get('dict')}")
+                        if verdict != "validated":
+                            game.mark_validated(info, "hooks installed by launcher")
+                            self.emit("log", "This game build is now marked as validated.")
+                    elif kind == "disabled":
+                        self.emit("error", f"Translation disabled inside the game: {p.get('reason')}")
+                    elif kind == "error":
+                        self.emit("log", f"hook error ({p.get('where')}): {p.get('message', '')[:300]}")
+                    elif kind in ("hooked", "hook-missing"):
+                        self.emit("log", f"{kind}: {p.get('label')}")
+                    elif kind == "detached":
+                        self.emit("log", f"hook detached: {p.get('reason')}")
+
+                hook = HookSession(on_message)
+                pairs = [p for p in dictionary_pairs(lang) if p[0] not in self.test_force_live]
+                self.emit("log", f"Dictionary ({lang}): {len(pairs)} entries")
+
+            pid = self._launch(mode, gdir, hook, pairs)
+            if pid is None:
+                return
+
+            self.emit("status", "Playing" + (" — translating" if hook else " — translation off"))
+            started = time.monotonic()
+            while True:
+                if game.is_alive(pid):
+                    if self.cancel.is_set():
+                        self.emit("log", "Stopped by user; the game keeps running untranslated")
+                        break
+                    stats = dict(agent)
+                    if live:
+                        stats.update(live.stats)
+                    self.emit("stats", stats)
+                    time.sleep(1)
+                    continue
+                # FastLauncher's observation: some launches end the first process quickly and
+                # start the real one. Follow it once instead of treating it as "game closed".
+                if time.monotonic() - started < 15:
+                    found = game.wait_for_process(15, self.cancel, exclude={pid})
+                    if found:
+                        pid = found[0]
+                        self.emit("log", f"The game restarted itself (pid {pid}); following it")
+                        if hook:
+                            hook.detach()
+                            self._attach(hook, pid, pairs)
+                        started = 0
+                        continue
+                closed = True
+                self.emit("log", "Game closed")
+                break
+        except Exception as e:
+            self.emit("error", f"{e}")
+            self._logf.write(traceback.format_exc() + "\n")
+        finally:
+            if hook:
+                hook.detach()
+            if live:
+                live.stop()
+            if engine:
+                engine.stop()
+            try:
+                n = export_dictionary(lang)
+                self.emit("log", f"Dictionary saved ({n} entries)")
+            except Exception as e:
+                self.emit("log", f"export failed: {e}")
+            self.emit("status", "Idle")
+            self.emit("finished", {"game_closed": closed})
+
+    def _send_setup(self, hook, pairs):
+        hook.post({"type": "config", "fit": bool(self.settings.get("fit_text", True))})
+        hook.send_dictionary(pairs)
+
+    def _launch(self, mode, gdir, hook, pairs):
+        """Start (or find) the game and put the hook in. Returns its pid, or None if cancelled."""
+        running = game.processes()
+        if running:
+            pid = running[0][0]
+            self.emit("log", f"The game is already running (pid {pid}); attaching")
+            if hook:
+                self._attach(hook, pid, pairs)
+            return pid
+
+        if mode == "direct":
+            exe = Path(self.settings["direct_exe"])
+            argv = [str(exe), "-logFile", str(LOGS / "game-direct.log")]
+            self.emit("status", "Starting the test copy of the game (no login)...")
+            return self._spawn(hook, argv, str(exe.parent), pairs)
+
+        if mode == "dmm" and not self.test_launch_cmd:
+            self.emit("status", "Starting the game with your DMM login...")
+            try:
+                plan = dmm.plan_launch(gdir)
+            except dmm.LaunchUnavailable as e:
+                self.emit("log", f"Silent launch not possible ({e}); using DMM Game Player instead")
+            else:
+                try:
+                    pid = self._spawn(hook, plan.argv, plan.cwd, pairs)
+                    self.emit("log", f"Game started silently (pid {pid})")
+                    return pid
+                except Exception as e:   # never retry with the same one-time arguments
+                    self.emit("log", f"Silent start failed ({type(e).__name__}); using DMM Game Player instead")
+                finally:
+                    plan.argv.clear()
+
+        self.emit("status", "Launching through DMM Game Player...")
+        if self.test_launch_cmd:
+            subprocess.Popen(self.test_launch_cmd, cwd=str(Path(self.test_launch_cmd[0]).parent))
+        else:
+            game.launch_dmm()
+        found = game.wait_for_process(300, self.cancel)
+        if not found:
+            if self.cancel.is_set():
+                self.emit("log", "Launch cancelled")
+                return None
+            raise RuntimeError("the game didn't start within 5 minutes (is DMM Game Player logged in?)")
+        pid = found[0]
+        if hook:
+            self._attach(hook, pid, pairs)
+        return pid
+
+    def _spawn(self, hook, argv, cwd, pairs):
+        if hook:
+            pid = hook.spawn(argv, cwd)
+            self._send_setup(hook, pairs)
+            hook.resume()
+            return pid
+        return subprocess.Popen(argv, cwd=cwd).pid
+
+    def _attach(self, hook, pid, pairs):
+        for attempt in range(1, 6):
+            try:
+                hook.attach(pid)
+                self._send_setup(hook, pairs)
+                self.emit("log", f"Hook attached to pid {pid}")
+                return
+            except Exception as e:
+                if attempt == 5:
+                    hint = (" The game may be running as administrator: start this app as administrator too."
+                            if "denied" in str(e).lower() or "permission" in str(e).lower() else "")
+                    raise RuntimeError(f"could not attach to the game: {e}.{hint}") from e
+                time.sleep(0.2)
+
+    # ---------- prepare (command line only: translates the extracted game text ahead of time) ----------
+    def _prepare(self):
+        engine = None
+        lang = self.settings.get("target_lang", "en")
+        try:
+            if self.settings.get("engine") != "local":
+                raise RuntimeError("preparing the whole game text is only offered with a local model (no cost)")
+            engine = Engine(self.settings, self.emit, self._progress, self.cancel)
+            prov = engine.start()
+            tm, gl = TM(TM_PATH, lang), Glossary(GLOSSARY)
+            rows = tm.pending()
+            label = f"{prov.name}:{prov.model}"
+            done = ok = 0
+            for r in rows:
+                if self.cancel.is_set():
+                    break
+                occ = tm.occurrences(r["id"])
+                origin, ref = (occ[0]["origin"], occ[0]["ref"]) if occ else ("runtime", "")
+                text, checks = pipeline.translate(prov, gl, r["source"], origin, ref)
+                if text:
+                    tm.set_translation(r["id"], text, "provisional", label, prov.name, prov.model, checks, gl.version)
+                    ok += 1
+                else:
+                    tm.set_checks(r["id"], checks)
+                done += 1
+                self.emit("progress", ("preparing", done, len(rows)))
+                if done % 20 == 0:
+                    tm.commit()
+            tm.close()
+            self.emit("log", f"Prepared {ok} of {done} strings ({done - ok} need review)")
+        except Exception as e:
+            self.emit("error", str(e))
+            self._logf.write(traceback.format_exc() + "\n")
+        finally:
+            if engine:
+                engine.stop()
+            try:
+                export_dictionary(lang)
+            except Exception:
+                pass
+            self.emit("status", "Idle")
+            self.emit("finished", {"game_closed": False})

@@ -1,0 +1,18 @@
+# Glossary: ja<TAB>en<TAB>kind<TAB>note<TAB>source
+# Every term is injected into translation requests where it appears, and checked in the output.
+# Lines starting with # are ignored: candidates below need a decision before they are enabled.
+ja	en	kind	note	source
+閃乱カグラ	Senran Kagura	franchise		official English releases
+シノビNEXUS	Shinovi NEXUS	title	romanisation used by the publisher	hpgames.jp/shinovi-nexus, X @shinovi_nexus
+シノビマスター 閃乱カグラ NEW LINK	Shinobi Master Senran Kagura: New Link	title	the previous game (2019)	English release (Nutaku)
+死塾月閃女学館	Gessen Girls' Academy	school		Senran Kagura Estival Versus (English release)
+秘立蛇女子学園	Hebijo Clandestine Girls' Academy	school		Senran Kagura Shinovi Versus (English release)
+秘伝忍法	Secret Ninja Art	term		Senran Kagura Shinovi Versus (English release)
+忍転身	Shinobi Transformation	term		Senran Kagura Shinovi Versus (English release)
+# Candidates (no official English yet; appear in this game's text):
+# 輝立天翔学院	?	school	new academy in this game; needs a name
+# 忍魂	?	currency	premium currency (有償忍魂 = paid, 無償 = free); needs a name
+# 忍務	?	term	pun on 任務 (mission); suggestion: Mission or Shinobi Mission
+# 忍法	?	term	suggestion: Ninja Art (matches Secret Ninja Art)
+# 忍気	?	term	resource spent on 忍法; suggestion: Ninki or Shinobi Energy
+# 連携パスワード	?	ui	account-link password; suggestion: Link Password

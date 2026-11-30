@@ -1,0 +1,96 @@
+"""Mask markup before machine translation and verify it after.
+
+Masked as numbered tokens the model must copy exactly once:
+  - TextMeshPro rich-text tags, including unknown or unbalanced ones (the game has a stray
+    "</voffset>"): <size=60>, </size>, <style="OR_01">, <color=#fff>, <br> ...
+  - .NET format items: {0}, {1:N0}, {0:D3}, {0:yyyy/MM/dd HH:mm:ss}, and escaped {{ }}.
+Line breaks stay in the text; a changed count is reported as a warning, not a failure.
+Adjacent tags with no text between them ("<size=60><style=\"OR_01\">") are one formatting unit
+and become ONE marker: fewer markers are much easier for small models to keep in place.
+"""
+import re
+
+TOKEN = "⟦{}⟧"
+TOKEN_RE = re.compile(r"⟦(\d+)⟧")
+TAG = r"<[^<>\n]{1,80}>"
+FMT = r"\{\{|\}\}|\{\d+(?:,\s*-?\d+)?(?::[^{}\n]*)?\}"
+MARKUP_RE = re.compile(f"{TAG}|{FMT}")                 # single items (used to spot markup)
+MASK_RE = re.compile(f"(?:{TAG})+|{FMT}")              # tag runs merged into one marker
+
+
+def protect(text: str):
+    tokens = []
+
+    def sub(m):
+        tokens.append(m.group(0))
+        return TOKEN.format(len(tokens) - 1)
+
+    return MASK_RE.sub(sub, text), tokens
+
+
+def _is_tag(tok: str) -> bool:
+    return tok.startswith("<")
+
+
+ITEM_RE = re.compile(r"<(/?)([A-Za-z][\w-]*)")
+VOID_TAGS = {"br", "sprite", "space", "page"}
+
+
+def _items(tok):
+    return [(c == "/", n.lower()) for c, n in ITEM_RE.findall(tok) if n.lower() not in VOID_TAGS]
+
+
+def _pairs(tokens):
+    """Marker pairs (open, close): a marker of only opening tags matched with the next marker of
+    only closing tags whose first tag closes the opener's innermost tag. Stray/void tags ignored."""
+    stack, pairs = [], []
+    for i, tok in enumerate(tokens):
+        items = _items(tok) if _is_tag(tok) else []
+        if not items:
+            continue
+        if all(not closing for closing, _ in items):
+            stack.append((i, items[-1][1]))
+        elif all(closing for closing, _ in items):
+            first = items[0][1]
+            for k in range(len(stack) - 1, -1, -1):
+                if stack[k][1] == first:
+                    pairs.append((stack[k][0], i))
+                    del stack[k:]
+                    break
+    return pairs
+
+
+def _inner(masked: str, i: int, j: int) -> str:
+    a, b = masked.find(TOKEN.format(i)), masked.find(TOKEN.format(j))
+    if a < 0 or b < 0 or b < a:
+        return ""
+    return TOKEN_RE.sub("", masked[a + len(TOKEN.format(i)):b])
+
+
+def restore(source: str, translated: str, tokens):
+    """Return (text, errors, warnings). errors => do not use the translation."""
+    errors, warnings = [], []
+    for i, tok in enumerate(tokens):
+        n = translated.count(TOKEN.format(i))
+        if n != 1:
+            errors.append(f"token {i} {tok!r} appears {n}x")
+    unknown = sorted({int(m) for m in TOKEN_RE.findall(translated)} - set(range(len(tokens))))
+    if unknown:
+        errors.append(f"invented tokens {unknown}")
+    # Tags must keep their relative order (placeholders may move with English word order).
+    tag_ids = [i for i, t in enumerate(tokens) if _is_tag(t)]
+    seen_order = [int(m) for m in TOKEN_RE.findall(translated) if int(m) in tag_ids]
+    if not errors and seen_order != tag_ids:
+        errors.append(f"tag order changed: {seen_order} != {tag_ids}")
+    # A tag pair that wrapped text in the source must still wrap text (e.g. a red highlight).
+    if not errors:
+        masked_src, _ = protect(source)
+        for i, j in _pairs(tokens):
+            if _inner(masked_src, i, j).strip() and not _inner(translated, i, j).strip():
+                errors.append(f"tags {tokens[i]!r}...{tokens[j]!r} now wrap no text")
+    out = translated
+    for i, tok in enumerate(tokens):
+        out = out.replace(TOKEN.format(i), tok)
+    if source.count("\n") != out.count("\n"):
+        warnings.append(f"line breaks {source.count(chr(10))} -> {out.count(chr(10))}")
+    return out, errors, warnings

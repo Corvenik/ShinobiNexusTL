@@ -1,0 +1,1150 @@
+"""Shinobi NEXUS Translator: the launcher window (PySide6).
+
+Visual style adapted from DanteTL's theme (Apache-2.0, https://github.com/nhmelo/danteTL).
+Sections: translation engine, cloud provider, game, language, play. The window goes to the
+system tray while a game session runs and the app exits when the game closes.
+"""
+import ctypes
+import os
+import sys
+import threading
+import traceback
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu,
+                               QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSizePolicy,
+                               QSpinBox, QSystemTrayIcon, QVBoxLayout, QWidget)
+
+from . import engine as engine_mod
+from . import game, models
+from .cloud.providers import PROVIDERS
+from .languages import LANGUAGES
+from .languages import get as get_language
+from .launcher import Controller, game_dir, memory_counts, save_settings
+from .paths import DATA, LOGS
+
+APP = "Shinobi NEXUS Translator"
+
+STYLE = """
+QMainWindow, QWidget { background: #111923; color: #e7edf5; font: 10pt 'Segoe UI'; }
+QLabel#heading { font-size: 20pt; font-weight: 600; }
+QLabel#sectionTitle { font-size: 12pt; font-weight: 600; }
+QLabel#muted { color: #9baabc; font-size: 9pt; }
+QLabel#mono { color: #c9d6e3; font: 9pt 'Cascadia Mono', 'Consolas'; }
+QPushButton, QComboBox { background: #243142; border: 1px solid #3c4c60; border-radius: 6px; padding: 8px 12px; }
+QPushButton:hover { background: #304259; }
+QPushButton:disabled, QComboBox:disabled { color: #64748b; }
+QPushButton#primary { background: #257c73; border-color: #359c90; }
+QPushButton#primary:hover { background: #2d9185; }
+QPushButton#play { background: #257c73; border-color: #359c90; font-size: 13pt; font-weight: 600; padding: 11px 38px; }
+QPushButton#play:hover { background: #2d9185; }
+QPushButton#play:disabled { background: #1d3a3a; color: #7f9aa0; }
+QPushButton#danger { background: #3a2229; border-color: #8a4a55; }
+QPushButton#danger:hover { background: #4a2a33; }
+QPushButton#segment { background: #172230; border: 1px solid #304259; border-radius: 0; padding: 9px 18px; color: #aabacc; }
+QPushButton#segment[pos="first"] { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+QPushButton#segment[pos="last"] { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+QPushButton#segment:checked { background: #257c73; border-color: #359c90; color: #ffffff; }
+QComboBox QAbstractItemView { background: #1d2938; selection-background-color: #257c73; }
+QLineEdit, QSpinBox { background: #172230; border: 1px solid #3c4c60; border-radius: 6px; padding: 8px 10px; }
+QLineEdit:focus, QSpinBox:focus, QPushButton:focus, QComboBox:focus { border: 1px solid #5eead4; }
+QProgressBar { border: 1px solid #3c4c60; border-radius: 4px; background: #172230; max-height: 8px; text-align: center; }
+QProgressBar::chunk { background: #257c73; border-radius: 3px; }
+QScrollArea { border: 0; }
+QToolTip { background: #243142; color: #e7edf5; border: 1px solid #5eead4; padding: 7px; }
+QWidget#card { background: #172230; border: 1px solid #304259; border-radius: 8px; }
+QWidget#plain, QStackedWidget#plain { background: transparent; }
+QWidget#card QLabel, QWidget#card QCheckBox, QWidget#card QRadioButton { background: transparent; border: 0; }
+QFrame#modelRow { background: #1a2635; border: 1px solid #2b3a4c; border-radius: 7px; }
+QFrame#modelRow[selected="true"] { border: 1px solid #5eead4; background: #1b2c35; }
+QFrame#modelRow QLabel, QFrame#modelRow QRadioButton { background: transparent; }
+QLabel#badge { padding: 3px 9px; border-radius: 5px; font-size: 9pt; font-weight: 600; }
+QLabel#badge[tone="success"] { background: #183b32; color: #82e6bd; border: 1px solid #3ca983; }
+QLabel#badge[tone="warning"] { background: #30291c; color: #f0ca7c; border: 1px solid #b58b3c; }
+QLabel#badge[tone="info"] { background: #1b2b39; color: #a9c7df; border: 1px solid #557d9b; }
+QLabel#badge[tone="error"] { background: #382127; color: #f09b9b; border: 1px solid #c87580; }
+QWidget#banner { border-radius: 6px; }
+QWidget#banner[tone="warning"] { background: #30291c; border: 1px solid #b58b3c; }
+QWidget#banner[tone="error"] { background: #382127; border: 1px solid #c87580; }
+QWidget#banner[tone="info"] { background: #1b2b39; border: 1px solid #557d9b; }
+QWidget#banner QLabel { background: transparent; }
+QFrame#playBar { background: #0d141c; border-top: 1px solid #243142; }
+QFrame#playBar QLabel { background: transparent; }
+"""
+
+
+def human(n):
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
+
+
+def restyle(w):
+    w.style().unpolish(w)
+    w.style().polish(w)
+
+
+def make_icon() -> QIcon:
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(QColor("#257c73"))
+        p.setPen(Qt.PenStyle.NoPen)
+        r = size * 0.2
+        p.drawRoundedRect(0, 0, size, size, r, r)
+        f = QFont("Yu Gothic UI")
+        f.setPixelSize(int(size * 0.66))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "忍")
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
+class Bus(QObject):
+    event = Signal(str, object)
+
+
+def card(title, subtitle=None):
+    w = QWidget()
+    w.setObjectName("card")
+    w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+    lay = QVBoxLayout(w)
+    lay.setContentsMargins(18, 16, 18, 18)
+    lay.setSpacing(10)
+    t = QLabel(title)
+    t.setObjectName("sectionTitle")
+    lay.addWidget(t)
+    if subtitle:
+        s = QLabel(subtitle)
+        s.setObjectName("muted")
+        s.setWordWrap(True)
+        lay.addWidget(s)
+    return w, lay
+
+
+class Banner(QWidget):
+    def __init__(self, tone="info"):
+        super().__init__()
+        self.setObjectName("banner")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 9, 12, 9)
+        self.label = QLabel()
+        self.label.setWordWrap(True)
+        self.label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(self.label)
+        self.set("", tone)
+
+    def set(self, text, tone="info"):
+        self.label.setText(text)
+        self.setProperty("tone", tone)
+        restyle(self)
+        self.setVisible(bool(text))
+
+
+def badge(text="", tone="info"):
+    b = QLabel(text)
+    b.setObjectName("badge")
+    b.setProperty("tone", tone)
+    return b
+
+
+def set_badge(b, text, tone):
+    b.setText(text)
+    b.setProperty("tone", tone)
+    restyle(b)
+
+
+def muted(text=""):
+    lab = QLabel(text)
+    lab.setObjectName("muted")
+    lab.setWordWrap(True)
+    return lab
+
+
+def plain(cls=QWidget):
+    w = cls()
+    w.setObjectName("plain")
+    return w
+
+
+class FitStack(QWidget):
+    """Pages where only the current one is shown and takes space (QStackedWidget keeps the
+    tallest page's height, which leaves big empty areas)."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("plain")
+        self._lay = QVBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._pages = []
+        self._current = 0
+
+    def addWidget(self, w):
+        self._pages.append(w)
+        self._lay.addWidget(w)
+        w.setVisible(len(self._pages) - 1 == self._current)
+
+    def setCurrentIndex(self, i):
+        self._current = i
+        for k, w in enumerate(self._pages):
+            w.setVisible(k == i)
+
+    def currentIndex(self):
+        return self._current
+
+    def _fit(self):
+        self.updateGeometry()
+
+
+# ---------------------------------------------------------------- local models
+class ModelRow(QFrame):
+    STATUS = {"installed": ("Ready", "success"), "unverified": ("Downloaded · not verified", "warning"),
+              "partial": ("Paused", "info"), "missing": ("Not downloaded", "info")}
+
+    def __init__(self, model, win):
+        super().__init__()
+        self.m, self.win = model, win
+        self.setObjectName("modelRow")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        self.radio = QRadioButton(model.name)
+        self.radio.setStyleSheet("font-weight: 600;")
+        self.radio.toggled.connect(lambda on: on and win.choose_model(model.key))
+        top.addWidget(self.radio)
+        top.addStretch(1)
+        self.size = muted(human(model.size))
+        top.addWidget(self.size)
+        self.badge = badge()
+        top.addWidget(self.badge)
+        lay.addLayout(top)
+        self.note = muted(model.note)
+        lay.addWidget(self.note)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.hide()
+        lay.addWidget(self.bar)
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        self.b_get = QPushButton("Download")
+        self.b_get.setObjectName("primary")
+        self.b_get.clicked.connect(lambda: win.download_model(model))
+        self.b_verify = QPushButton("Verify")
+        self.b_verify.clicked.connect(lambda: win.verify_model(model))
+        self.b_cancel = QPushButton("Pause")
+        self.b_cancel.clicked.connect(lambda: win.cancel_model(model))
+        self.b_delete = QPushButton("Delete")
+        self.b_delete.setObjectName("danger")
+        self.b_delete.clicked.connect(lambda: win.delete_model(model))
+        for b in (self.b_get, self.b_verify, self.b_cancel, self.b_delete):
+            btns.addWidget(b)
+        lay.addLayout(btns)
+
+    def mousePressEvent(self, event):   # the whole card selects the model
+        if event.button() == Qt.MouseButton.LeftButton and not self.radio.isChecked():
+            self.win.choose_model(self.m.key)
+        super().mousePressEvent(event)
+
+    def update_view(self, selected, active, lang):
+        self.radio.blockSignals(True)
+        self.radio.setChecked(selected)
+        self.radio.blockSignals(False)
+        self.setProperty("selected", "true" if selected else "false")
+        restyle(self)
+        st = models.status(self.m)
+        if active:
+            set_badge(self.badge, "Working…", "info")
+        else:
+            set_badge(self.badge, *self.STATUS[st])
+        self.b_get.setVisible(not active and st in ("missing", "partial"))
+        self.b_get.setText("Resume" if st == "partial" else "Download")
+        self.b_verify.setVisible(not active and st == "unverified")
+        self.b_cancel.setVisible(active)
+        self.b_delete.setVisible(not active and st in ("installed", "unverified", "partial"))
+        self.bar.setVisible(active)
+        note = self.m.note
+        if self.m.style == "plamo" and not get_language(lang).plamo:
+            note += f"  ·  Can't translate into {get_language(lang).name}."
+        self.note.setText(note)
+
+
+# ---------------------------------------------------------------- main window
+class Window(QMainWindow):
+    def __init__(self, icon):
+        super().__init__()
+        self.setWindowTitle(APP)
+        self.setWindowIcon(icon)
+        self.resize(860, 900)
+        self.setMinimumSize(720, 640)
+        self.bus = Bus()
+        self.bus.event.connect(self.on_event)
+        self.ctl = Controller(lambda kind, payload=None: self.bus.event.emit(kind, payload))
+        self.s = self.ctl.settings
+        self.s.pop("allow_new_engine", None)
+        self.s["allow_new_engine"] = False
+        self.jobs = {}                 # model key -> cancel event
+        self.signin_cancel = None
+        self.session_errors = []
+        self.verdict = None
+        self.quit_after_finish = False
+
+        central = QWidget()
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        self.body = QWidget()
+        body = QVBoxLayout(self.body)
+        body.setContentsMargins(26, 22, 26, 22)
+        body.setSpacing(16)
+        scroll.setWidget(self.body)
+        root.addWidget(scroll, 1)
+        root.addWidget(self._play_bar())
+        self.setCentralWidget(central)
+
+        head = QLabel(APP)
+        head.setObjectName("heading")
+        body.addWidget(head)
+        body.addWidget(muted("Plays Shinobi NEXUS with its text translated in the game's own interface. "
+                             "Translations are kept in a dictionary on this PC, so each text is translated once."))
+        body.addWidget(self._engine_card())
+        self.cloud_card = self._cloud_card()
+        body.addWidget(self.cloud_card)
+        body.addWidget(self._game_card())
+        body.addWidget(self._language_card())
+        foot = muted("Interface and cloud providers adapted from DanteTL (Apache-2.0). Silent DMM launch method from "
+                     "DMMGamePlayerFastLauncher (MIT). See licenses\\ and THIRD_PARTY_NOTICES.md.")
+        body.addWidget(foot)
+        body.addStretch(1)
+
+        self._tray(icon)
+        self.refresh_engine()
+        self.refresh_models()
+        self.refresh_cloud()
+        self.refresh_memory()
+        self.check_build()
+
+    # ------------------------------------------------------------ engine
+    def _engine_card(self):
+        w, lay = card("Translation engine", "Where new text gets translated. Text already in the dictionary "
+                                            "is always used directly, whatever the engine.")
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.engine_group = QButtonGroup(self)
+        for i, (key, label) in enumerate((("local", "Local model"), ("cloud", "Cloud provider"),
+                                          ("dictionary", "Dictionary only"))):
+            b = QPushButton(label)
+            b.setObjectName("segment")
+            b.setCheckable(True)
+            b.setProperty("pos", "first" if i == 0 else "last" if i == 2 else "mid")
+            b.setProperty("engine", key)
+            self.engine_group.addButton(b)
+            seg.addWidget(b)
+        seg.addStretch(1)
+        self.engine_group.buttonClicked.connect(lambda b: self.set_setting("engine", b.property("engine"), self.refresh_engine))
+        lay.addLayout(seg)
+        self.engine_stack = FitStack()
+        # local
+        local = plain()
+        ll = QVBoxLayout(local)
+        ll.setContentsMargins(0, 6, 0, 0)
+        ll.setSpacing(8)
+        ll.addWidget(muted("Runs on your graphics card. Free, private, works offline. Models are downloaded once "
+                           "from Hugging Face at a pinned version and checked against a known SHA-256."))
+        self.rows = {}
+        for m in models.catalog():
+            row = ModelRow(m, self)
+            self.rows[m.key] = row
+            ll.addWidget(row)
+        self.engine_stack.addWidget(local)
+        # cloud
+        cloud = plain()
+        cl = QVBoxLayout(cloud)
+        cl.setContentsMargins(0, 6, 0, 0)
+        cl.addWidget(muted("New text is translated by the provider set up under “Cloud provider” below."))
+        self.engine_stack.addWidget(cloud)
+        # dictionary
+        dic = plain()
+        dl = QVBoxLayout(dic)
+        dl.setContentsMargins(0, 6, 0, 0)
+        dl.addWidget(muted("No model and no provider. Text already in the dictionary is translated; new text stays "
+                           "in Japanese and is remembered, so a later session with an engine can translate it."))
+        self.engine_stack.addWidget(dic)
+        lay.addWidget(self.engine_stack)
+        return w
+
+    def refresh_engine(self):
+        kind = self.s.get("engine", "local")
+        for b in self.engine_group.buttons():
+            b.setChecked(b.property("engine") == kind)
+        self.engine_stack.setCurrentIndex(engine_mod.ENGINES.index(kind) if kind in engine_mod.ENGINES else 0)
+        self.engine_stack._fit()
+        self.cloud_card.setVisible(kind == "cloud")
+        self.update_summary()
+
+    def refresh_models(self):
+        lang = self.s.get("target_lang", "en")
+        for key, row in self.rows.items():
+            row.update_view(key == self.s.get("model"), key in self.jobs, lang)
+
+    def choose_model(self, key):
+        self.set_setting("model", key, self.refresh_models)
+        self.update_summary()
+
+    def _model_job(self, m, work):
+        cancel = threading.Event()
+        self.jobs[m.key] = cancel
+
+        def run():
+            try:
+                work(cancel)
+                self.bus.event.emit("dl-done", (m.key, None))
+            except Exception as e:   # shown to the user
+                self.bus.event.emit("dl-done", (m.key, e))
+
+        threading.Thread(target=run, daemon=True).start()
+        self.refresh_models()
+
+    def download_model(self, m):
+        if m.key in self.jobs:
+            return
+        progress = lambda what, d, t: self.bus.event.emit("dl", (m.key, what, d, t))   # noqa: E731
+        self._model_job(m, lambda cancel: models.download(m, progress, cancel))
+
+    def verify_model(self, m):
+        if m.key in self.jobs:
+            return
+        progress = lambda what, d, t: self.bus.event.emit("dl", (m.key, what, d, t))   # noqa: E731
+
+        def work(cancel):
+            if not models.verify(m, progress, cancel):
+                raise IOError("the file doesn't match the published SHA-256: delete it and download it again")
+        self._model_job(m, work)
+
+    def cancel_model(self, m):
+        if m.key in self.jobs:
+            self.jobs[m.key].set()
+
+    def delete_model(self, m):
+        if m.key in self.jobs:
+            return
+        if QMessageBox.question(self, APP, f"Delete {m.name} ({human(m.size)}) from this PC?") == QMessageBox.StandardButton.Yes:
+            models.delete(m)
+            self.refresh_models()
+
+    # ------------------------------------------------------------ cloud
+    def _cloud_card(self):
+        w, lay = card("Cloud provider", "Translate new text with an online service or an Ollama server. "
+                                        "Keys stay in Windows Credential Manager; sign-ins are encrypted for your Windows account.")
+        row = QHBoxLayout()
+        self.provider = QComboBox()
+        for key, info in PROVIDERS.items():
+            self.provider.addItem(info.label, key)
+        self.provider.currentIndexChanged.connect(self.provider_changed)
+        row.addWidget(self.provider, 1)
+        lay.addLayout(row)
+        self.cloud_banner = Banner("warning")
+        lay.addWidget(self.cloud_banner)
+        self.cred_stack = FitStack()
+        # api key
+        k = plain()
+        kl = QHBoxLayout(k)
+        kl.setContentsMargins(0, 0, 0, 0)
+        self.key_edit = QLineEdit()
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_edit.setPlaceholderText("Paste API key")
+        kl.addWidget(self.key_edit, 1)
+        b = QPushButton("Save key")
+        b.setObjectName("primary")
+        b.clicked.connect(self.save_key)
+        kl.addWidget(b)
+        self.key_remove = QPushButton("Remove")
+        self.key_remove.clicked.connect(self.remove_key)
+        kl.addWidget(self.key_remove)
+        self.cred_stack.addWidget(k)
+        # chatgpt
+        g = plain()
+        gl = QHBoxLayout(g)
+        gl.setContentsMargins(0, 0, 0, 0)
+        self.gpt_signin = QPushButton("Sign in with ChatGPT")
+        self.gpt_signin.setObjectName("primary")
+        self.gpt_signin.clicked.connect(self.chatgpt_sign_in)
+        self.gpt_cancel = QPushButton("Cancel sign-in")
+        self.gpt_cancel.clicked.connect(lambda: self.signin_cancel and self.signin_cancel.set())
+        self.gpt_signout = QPushButton("Sign out")
+        self.gpt_signout.clicked.connect(self.chatgpt_sign_out)
+        for x in (self.gpt_signin, self.gpt_cancel, self.gpt_signout):
+            gl.addWidget(x)
+        gl.addStretch(1)
+        self.cred_stack.addWidget(g)
+        # ollama
+        o = plain()
+        ol = QHBoxLayout(o)
+        ol.setContentsMargins(0, 0, 0, 0)
+        self.ollama_edit = QLineEdit(self.s.get("ollama_url", ""))
+        self.ollama_edit.setPlaceholderText("http://127.0.0.1:11434")
+        ol.addWidget(self.ollama_edit, 1)
+        b = QPushButton("Save address")
+        b.clicked.connect(self.save_ollama)
+        ol.addWidget(b)
+        self.cred_stack.addWidget(o)
+        lay.addWidget(self.cred_stack)
+        self.cred_status = muted()
+        lay.addWidget(self.cred_status)
+        mrow = QHBoxLayout()
+        mrow.addWidget(QLabel("Model"))
+        self.cloud_model = QComboBox()
+        self.cloud_model.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.cloud_model.activated.connect(self.cloud_model_changed)
+        mrow.addWidget(self.cloud_model, 1)
+        self.refresh_btn = QPushButton("Refresh models")
+        self.refresh_btn.clicked.connect(self.refresh_cloud_models)
+        mrow.addWidget(self.refresh_btn)
+        lay.addLayout(mrow)
+        lrow = QHBoxLayout()
+        lrow.addWidget(QLabel("Most requests per session"))
+        self.limit = QSpinBox()
+        self.limit.setRange(10, 100000)
+        self.limit.setSingleStep(100)
+        self.limit.setValue(int(self.s.get("cloud_limit", 1000)))
+        self.limit.valueChanged.connect(lambda v: self.set_setting("cloud_limit", int(v), self.refresh_cloud_banner))
+        lrow.addWidget(self.limit)
+        lrow.addStretch(1)
+        lay.addLayout(lrow)
+        return w
+
+    def provider_key(self):
+        return self.provider.currentData()
+
+    def provider_changed(self):
+        self.set_setting("cloud_provider", self.provider_key(), self.refresh_cloud)
+
+    def refresh_cloud(self):
+        p = self.s.get("cloud_provider", "claude")
+        i = self.provider.findData(p)
+        self.provider.blockSignals(True)
+        self.provider.setCurrentIndex(max(0, i))
+        self.provider.blockSignals(False)
+        info = PROVIDERS[self.provider_key()]
+        self.cred_stack.setCurrentIndex({"api-key": 0, "chatgpt": 1, "server": 2}[info.auth])
+        self.cred_stack._fit()
+        if info.auth == "api-key":
+            try:
+                from .cloud.secrets import WindowsSecrets
+                saved = WindowsSecrets().read(info.key) is not None
+            except (OSError, ValueError) as e:
+                saved = False
+                self.cred_status.setText(str(e))
+            self.key_remove.setEnabled(saved)
+            self.cred_status.setText("Key saved in Windows Credential Manager." if saved else "No key saved yet.")
+        elif info.auth == "chatgpt":
+            accts = self._chatgpt_accounts()
+            signing = self.signin_cancel is not None
+            self.gpt_signin.setVisible(not signing)
+            self.gpt_cancel.setVisible(signing)
+            self.gpt_signout.setVisible(bool(accts) and not signing)
+            if signing:
+                self.cred_status.setText("Finish signing in in your browser…")
+            elif accts:
+                a = accts[0]
+                self.cred_status.setText(f"Signed in: {a['label']}" + ("" if a["enabled"] else " (plan use not enabled: sign in again)"))
+            else:
+                self.cred_status.setText("Uses your ChatGPT plan through OpenAI's official sign-in. No API key needed.")
+        else:
+            self.cred_status.setText("Ollama on this PC, or another computer on your network.")
+        self.fill_cloud_models()
+        self.refresh_cloud_banner()
+
+    def _chatgpt_accounts(self):
+        try:
+            from .cloud.chatgpt import ChatGPTAccounts
+            return ChatGPTAccounts().accounts()
+        except Exception:
+            return []
+
+    def refresh_cloud_banner(self):
+        text = engine_mod.disclosure(dict(self.s, engine="cloud"))
+        if text:
+            self.cloud_banner.set(text, "warning")
+        elif self.s.get("cloud_provider") == "ollama":
+            self.cloud_banner.set("This Ollama server is on this PC: nothing leaves the computer.", "info")
+        else:
+            self.cloud_banner.set("")
+        self.update_summary()
+
+    def fill_cloud_models(self):
+        p = self.provider_key()
+        rows = [(m, label) for m, label in PROVIDERS[p].presets]
+        known = {m for m, _ in rows}
+        for r in engine_mod.cached_models(p):
+            if r[0] not in known:
+                rows.append((r[0], r[1]))
+                known.add(r[0])
+        chosen = engine_mod.cloud_model(self.s, p)
+        if chosen and chosen not in known:
+            rows.insert(0, (chosen, chosen))
+        self.cloud_model.clear()
+        for mid, label in rows:
+            self.cloud_model.addItem(label if label == mid else f"{label}  ·  {mid}", mid)
+        i = self.cloud_model.findData(chosen)
+        self.cloud_model.setCurrentIndex(max(0, i))
+        if not rows:
+            self.cloud_model.addItem("Refresh to list models", "")
+
+    def cloud_model_changed(self):
+        p, mid = self.provider_key(), self.cloud_model.currentData()
+        if mid:
+            chosen = dict(self.s.get("cloud_model") or {})
+            chosen[p] = mid
+            self.set_setting("cloud_model", chosen, self.refresh_cloud_banner)
+
+    def save_key(self):
+        from .cloud.secrets import WindowsSecrets
+        try:
+            WindowsSecrets().write(self.provider_key(), self.key_edit.text())
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, APP, str(e))
+            return
+        finally:
+            self.key_edit.clear()
+        self.refresh_cloud()
+
+    def remove_key(self):
+        from .cloud.secrets import WindowsSecrets
+        try:
+            WindowsSecrets().delete(self.provider_key())
+        except OSError as e:
+            QMessageBox.warning(self, APP, str(e))
+        self.refresh_cloud()
+
+    def save_ollama(self):
+        from .cloud.ollama import normalize_url
+        try:
+            url = normalize_url(self.ollama_edit.text())
+        except ValueError as e:
+            QMessageBox.warning(self, APP, str(e))
+            return
+        self.ollama_edit.setText(url)
+        self.set_setting("ollama_url", url, self.refresh_cloud_banner)
+
+    def refresh_cloud_models(self):
+        p = self.provider_key()
+        self.refresh_btn.setEnabled(False)
+        self.cred_status.setText("Asking the provider for its model list (no translation, no cost)…")
+        s = dict(self.s)
+
+        def run():
+            try:
+                if p == "ollama":
+                    from .cloud.ollama import list_models
+                    rows = list_models(s.get("ollama_url"))
+                elif p == "chatgpt":
+                    from .cloud.chatgpt import ChatGPTAccounts
+                    accts = [a for a in ChatGPTAccounts().accounts() if a["enabled"]]
+                    if not accts:
+                        raise RuntimeError("sign in first")
+                    rows = [(m, n, {}) for m, n in ChatGPTAccounts().refresh_models(accts[0]["key"])]
+                else:
+                    from .cloud.providers import discover
+                    from .cloud.secrets import WindowsSecrets
+                    key = WindowsSecrets().read(p)
+                    if not key:
+                        raise RuntimeError("save the API key first")
+                    rows = discover(p, key)
+                self.bus.event.emit("models", (p, rows, None))
+            except Exception as e:
+                self.bus.event.emit("models", (p, None, str(e)))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def chatgpt_sign_in(self):
+        from .cloud.chatgpt import ChatGPTAccounts
+        self.signin_cancel = threading.Event()
+        cancel = self.signin_cancel
+        self.refresh_cloud()
+
+        def run():
+            try:
+                key = ChatGPTAccounts().sign_in(cancel)
+                self.bus.event.emit("signin", (key, None))
+            except Exception as e:
+                self.bus.event.emit("signin", (None, str(e)))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def chatgpt_sign_out(self):
+        from .cloud.chatgpt import ChatGPTAccounts
+        accts = self._chatgpt_accounts()
+        if not accts:
+            return
+
+        def run():
+            try:
+                ok = ChatGPTAccounts().sign_out(accts[0]["key"])
+                self.bus.event.emit("signout", "Signed out." + ("" if ok else " (OpenAI didn't confirm the revocation; local tokens were removed.)"))
+            except Exception as e:
+                self.bus.event.emit("signout", f"Sign-out: {e}")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    # ------------------------------------------------------------ game
+    def _game_card(self):
+        w, lay = card("Game", "Starts with the login DMM Game Player already has on this PC, without opening its "
+                              "window. When that isn't possible (an update is pending, the login expired) DMM Game "
+                              "Player opens and starts the game as usual.")
+        self.path_label = QLabel()
+        self.path_label.setObjectName("mono")
+        self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.path_label.setWordWrap(True)
+        lay.addWidget(self.path_label)
+        self.path_note = muted()
+        lay.addWidget(self.path_note)
+        row = QHBoxLayout()
+        b = QPushButton("Change folder…")
+        b.clicked.connect(self.choose_game_dir)
+        row.addWidget(b)
+        self.detect_btn = QPushButton("Use the DMM install")
+        self.detect_btn.clicked.connect(lambda: self.set_setting("game_dir", "", self.check_build))
+        row.addWidget(self.detect_btn)
+        row.addStretch(1)
+        self.build_badge = badge("Checking…", "info")
+        row.addWidget(self.build_badge)
+        lay.addLayout(row)
+        self.build_note = muted()
+        lay.addWidget(self.build_note)
+        self.close_cb = QCheckBox("Close the translator when the game closes")
+        self.close_cb.setChecked(bool(self.s.get("close_with_game", True)))
+        self.close_cb.toggled.connect(lambda v: self.set_setting("close_with_game", bool(v)))
+        lay.addWidget(self.close_cb)
+        return w
+
+    def choose_game_dir(self):
+        start = self.s.get("game_dir") or str(game.dmm_install_dir() or "C:\\")
+        path = QFileDialog.getExistingDirectory(self, "Shinobi NEXUS folder (contains ShinoviNexus.exe)", start)
+        if not path:
+            return
+        if not (Path(path) / game.EXE).exists():
+            QMessageBox.warning(self, APP, f"{game.EXE} isn't in that folder.")
+            return
+        self.set_setting("game_dir", path, self.check_build)
+
+    def current_game_dir(self):
+        if self.s.get("launch_mode") == "direct":
+            return Path(self.s["direct_exe"]).parent
+        return game_dir(self.s)
+
+    def check_build(self):
+        gdir = self.current_game_dir()
+        manual = bool(self.s.get("game_dir"))
+        self.path_label.setText(str(gdir) if gdir else "Not found")
+        self.path_note.setText("Chosen manually." if manual and gdir else
+                               "Found through DMM Game Player." if gdir else
+                               "Install Shinobi NEXUS with DMM Game Player, or choose its folder.")
+        self.detect_btn.setVisible(manual)
+        set_badge(self.build_badge, "Checking…", "info")
+        self.build_note.setText("")
+        if not gdir:
+            set_badge(self.build_badge, "Not installed", "error")
+            return
+
+        def run():
+            try:
+                info = game.build_info(gdir)
+                self.bus.event.emit("build-ui", (info, game.check_build(info), None))
+            except Exception as e:
+                self.bus.event.emit("build-ui", (None, None, str(e)))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    # ------------------------------------------------------------ language
+    def _language_card(self):
+        w, lay = card("Language", "Only languages the game's own font can display are offered.")
+        row = QHBoxLayout()
+        self.lang = QComboBox()
+        for lang in LANGUAGES:
+            self.lang.addItem(lang.name, lang.code)
+        self.lang.setCurrentIndex(max(0, self.lang.findData(self.s.get("target_lang", "en"))))
+        self.lang.currentIndexChanged.connect(lambda: self.set_setting("target_lang", self.lang.currentData(), self.language_changed))
+        row.addWidget(self.lang)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.mem_label = muted()
+        lay.addWidget(self.mem_label)
+        return w
+
+    def language_changed(self):
+        self.refresh_memory()
+        self.refresh_models()
+        self.update_summary()
+
+    def refresh_memory(self):
+        lang = self.s.get("target_lang", "en")
+        try:
+            c = memory_counts(lang)
+        except Exception as e:
+            self.mem_label.setText(f"Dictionary unavailable: {e}")
+            return
+        done = sum(v for k, v in c.items() if k != "new")
+        self.mem_label.setText(f"Dictionary for {get_language(lang).name}: {done:,} texts translated "
+                               f"({c.get('locked', 0):,} by hand) · {c.get('new', 0):,} known texts not translated yet.")
+
+    # ------------------------------------------------------------ play bar
+    def _play_bar(self):
+        bar = QFrame()
+        bar.setObjectName("playBar")
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(26, 14, 26, 14)
+        lay.setSpacing(14)
+        info = QVBoxLayout()
+        info.setSpacing(3)
+        self.summary = QLabel()
+        self.summary.setStyleSheet("font-weight: 600;")
+        info.addWidget(self.summary)
+        self.status = muted("Ready")
+        info.addWidget(self.status)
+        self.run_bar = QProgressBar()
+        self.run_bar.setTextVisible(False)
+        self.run_bar.hide()
+        info.addWidget(self.run_bar)
+        lay.addLayout(info, 1)
+        self.stop_btn = QPushButton("Stop translating")
+        self.stop_btn.clicked.connect(self.stop)
+        self.stop_btn.hide()
+        lay.addWidget(self.stop_btn)
+        self.play_btn = QPushButton("▶  Play")
+        self.play_btn.setObjectName("play")
+        self.play_btn.clicked.connect(self.play)
+        lay.addWidget(self.play_btn)
+        return bar
+
+    def update_summary(self):
+        if not hasattr(self, "summary"):
+            return
+        lang = get_language(self.s.get("target_lang", "en")).name
+        kind = self.s.get("engine", "local")
+        if kind == "local":
+            m = models.by_key(self.s.get("model"))
+            eng = f"{m.name if m else 'no model'} (local)"
+        elif kind == "cloud":
+            p = self.s.get("cloud_provider", "claude")
+            eng = f"{PROVIDERS[p].label.split(' ·')[0]} · {engine_mod.cloud_model(self.s, p) or 'no model'}"
+        else:
+            eng = "Dictionary only"
+        self.summary.setText(f"Japanese → {lang}  ·  {eng}")
+
+    def preflight(self):
+        """Fast checks before starting; returns an error message or None."""
+        if not self.current_game_dir():
+            return "Shinobi NEXUS wasn't found. Install it with DMM Game Player or choose its folder under Game."
+        kind = self.s.get("engine", "local")
+        lang = get_language(self.s.get("target_lang", "en"))
+        if kind == "local":
+            m = models.by_key(self.s.get("model"))
+            if m is None or models.status(m) not in ("installed", "unverified"):
+                return "Download a translation model first (Translation engine → Download)."
+            if m.style == "plamo" and not lang.plamo:
+                return f"{m.name} can't translate into {lang.name}. Choose Gemma or Qwen."
+            if m.key in self.jobs:
+                return f"{m.name} is still being downloaded or checked."
+        elif kind == "cloud":
+            p = self.s.get("cloud_provider", "claude")
+            if not engine_mod.cloud_model(self.s, p):
+                return "Choose a model for the cloud provider (Refresh models)."
+            auth = PROVIDERS[p].auth
+            if auth == "api-key":
+                from .cloud.secrets import WindowsSecrets
+                if WindowsSecrets().read(p) is None:
+                    return "Save the provider's API key first."
+            elif auth == "chatgpt" and not any(a["enabled"] for a in self._chatgpt_accounts()):
+                return "Sign in to ChatGPT first."
+        return None
+
+    def play(self):
+        problem = self.preflight()
+        if problem:
+            QMessageBox.information(self, APP, problem)
+            return
+        if self.verdict == "new-engine":
+            r = QMessageBox.question(
+                self, APP, "The game was updated to a new engine version that this translator hasn't been checked "
+                           "with yet.\n\nTry translating anyway? If the hook doesn't match, it turns itself off and "
+                           "the game keeps running in Japanese.")
+            self.s["allow_new_engine"] = r == QMessageBox.StandardButton.Yes
+        text = engine_mod.disclosure(self.s)
+        p = self.s.get("cloud_provider")
+        consent = dict(self.s.get("cloud_consent") or {})
+        if text and not consent.get(p):
+            box = QMessageBox(self)
+            box.setWindowTitle(APP)
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setText(text)
+            cb = QCheckBox("Don't ask again for this provider")
+            box.setCheckBox(cb)
+            box.setStandardButtons(QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
+            if box.exec() != QMessageBox.StandardButton.Ok:
+                return
+            if cb.isChecked():
+                consent[p] = True
+                self.set_setting("cloud_consent", consent)
+        self.session_errors = []
+        if self.ctl.play():
+            self.set_busy(True)
+            if self.tray is not None:
+                self.hide()
+                self.tray.showMessage(APP, "Starting the game. The translator keeps running here until the game closes.",
+                                      QSystemTrayIcon.MessageIcon.Information, 5000)
+
+    def stop(self):
+        self.ctl.stop()
+
+    def set_busy(self, busy):
+        self.body.setEnabled(not busy)
+        self.play_btn.setEnabled(not busy)
+        self.stop_btn.setVisible(busy)
+        if not busy:
+            self.run_bar.hide()
+        if self.tray is not None:
+            self.tray_stop.setEnabled(busy)
+
+    # ------------------------------------------------------------ tray
+    def _tray(self, icon):
+        self.tray = None
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.tray = QSystemTrayIcon(icon, self)
+        self.tray.setToolTip(APP)
+        menu = QMenu()
+        show = QAction("Show window", self)
+        show.triggered.connect(self.show_window)
+        menu.addAction(show)
+        self.tray_stop = QAction("Stop translating", self)
+        self.tray_stop.setEnabled(False)
+        self.tray_stop.triggered.connect(self.stop)
+        menu.addAction(self.tray_stop)
+        menu.addSeparator()
+        quit_ = QAction("Quit", self)
+        quit_.triggered.connect(self.quit_app)
+        menu.addAction(quit_)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(lambda reason: reason == QSystemTrayIcon.ActivationReason.Trigger and self.show_window())
+        self.tray.show()
+        self._tray_menu = menu
+
+    def show_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_app(self):
+        if self.ctl.busy():
+            r = QMessageBox.question(self, APP, "Stop translating and quit? The game keeps running, in Japanese.")
+            if r != QMessageBox.StandardButton.Yes:
+                return
+            self.quit_after_finish = True
+            self.ctl.stop()
+            QTimer.singleShot(15000, QApplication.instance().quit)   # safety net
+            return
+        QApplication.instance().quit()
+
+    def closeEvent(self, event):
+        if self.ctl.busy() and self.tray is not None:
+            event.ignore()
+            self.hide()
+            self.tray.showMessage(APP, "Still translating. The translator closes when the game closes.",
+                                  QSystemTrayIcon.MessageIcon.Information, 4000)
+            return
+        if self.ctl.busy():
+            self.quit_app()
+            event.ignore()
+            return
+        event.accept()
+        QApplication.instance().quit()
+
+    # ------------------------------------------------------------ settings + events
+    def set_setting(self, key, value, then=None):
+        self.s[key] = value
+        save_settings({k: v for k, v in self.s.items() if k != "allow_new_engine"})
+        if then:
+            then()
+
+    def on_event(self, kind, p):
+        if kind == "status":
+            self.status.setText(str(p))
+        elif kind == "error":
+            self.session_errors.append(str(p))
+            self.status.setText(str(p))
+            if self.tray is not None and not self.isVisible():
+                self.tray.showMessage(APP, str(p), QSystemTrayIcon.MessageIcon.Warning, 6000)
+        elif kind == "stats":
+            self.status.setText(
+                f"On screen: {p.get('hit', 0):,} from dictionary · {p.get('applied', 0):,} translated live · "
+                f"{p.get('queued', 0)} waiting" + (f" · {p.get('failed', 0)} failed" if p.get("failed") else "")
+                + (f" · {p.get('untranslated', 0)} left in Japanese" if p.get("untranslated") else ""))
+            if self.tray is not None:
+                self.tray.setToolTip(f"{APP}\n{p.get('hit', 0):,} from dictionary · {p.get('applied', 0):,} live")
+        elif kind == "progress":
+            what, done, total = p
+            if total:
+                self.run_bar.show()
+                self.run_bar.setMaximum(total)
+                self.run_bar.setValue(done)
+                self.status.setText(f"{what.capitalize()} {done * 100 // total}%")
+        elif kind == "build":
+            self.on_event("build-ui", (p["info"], p["verdict"], None))
+        elif kind == "build-ui":
+            info, verdict, err = p
+            self.verdict = verdict
+            if err:
+                set_badge(self.build_badge, "Check failed", "error")
+                self.build_note.setText(err)
+                return
+            tone, text, note = {
+                "validated": ("success", "Supported version", "The translation hook is known to work with this game version."),
+                "new-code": ("info", "Game updated", "Same engine as a checked version: the hook verifies itself when the game starts."),
+                "new-engine": ("warning", "New engine version", "Not checked yet: you'll be asked before translating."),
+            }[verdict]
+            set_badge(self.build_badge, text, tone)
+            self.build_note.setText(f"{note}  Unity {info['unity'].split(' ')[0]}, IL2CPP metadata v{info['metadata']}.")
+        elif kind == "dl":
+            key, what, done, total = p
+            row = self.rows.get(key)
+            if row:
+                row.bar.setMaximum(max(total, 1))
+                row.bar.setValue(done)
+                set_badge(row.badge, f"{what.capitalize()} {done * 100 // max(total, 1)}%", "info")
+        elif kind == "dl-done":
+            key, err = p
+            self.jobs.pop(key, None)
+            m = models.by_key(key)
+            self.refresh_models()
+            if err is not None and not isinstance(err, models.Cancelled):
+                QMessageBox.warning(self, APP, f"{m.name}: {err}")
+        elif kind == "models":
+            prov, rows, err = p
+            self.refresh_btn.setEnabled(True)
+            if err:
+                self.cred_status.setText(f"Model list: {err}")
+                return
+            engine_mod.store_models(prov, rows)
+            if prov == self.provider_key():
+                self.fill_cloud_models()
+                self.cred_status.setText(f"{len(rows)} models available.")
+        elif kind == "signin":
+            key, err = p
+            self.signin_cancel = None
+            if key:
+                self.set_setting("chatgpt_account", key)
+            self.refresh_cloud()
+            if err:
+                QMessageBox.information(self, APP, err)
+        elif kind == "signout":
+            self.refresh_cloud()
+            self.cred_status.setText(str(p))
+        elif kind == "finished":
+            self.set_busy(False)
+            self.s["allow_new_engine"] = False
+            self.status.setText("Ready")
+            self.refresh_memory()
+            if self.quit_after_finish:
+                QApplication.instance().quit()
+                return
+            if p and p.get("game_closed") and self.s.get("close_with_game", True):
+                QTimer.singleShot(800, QApplication.instance().quit)
+                return
+            self.show_window()
+            if self.session_errors:
+                QMessageBox.warning(self, APP, self.session_errors[-1] +
+                                    f"\n\nDetails are in {LOGS / 'launcher.log'}")
+
+
+# ---------------------------------------------------------------- startup
+APP_ICON = DATA / "app.ico"   # the game's own icon, copied from the installed ShinoviNexus.exe
+
+
+def load_icon(settings) -> QIcon:
+    """The game's icon (refreshed when the game's exe changes); a drawn icon if the game isn't found."""
+    from .paths import SANDBOX_EXE
+    gdir = game_dir(settings)
+    exe = gdir / game.EXE if gdir else SANDBOX_EXE
+    try:
+        if exe.exists() and (not APP_ICON.exists() or APP_ICON.stat().st_mtime < exe.stat().st_mtime):
+            game.extract_icon(exe, APP_ICON)
+    except Exception:
+        pass
+    if APP_ICON.exists():
+        icon = QIcon(str(APP_ICON))
+        if not icon.isNull():
+            return icon
+    return make_icon()
+
+
+def selftest(out: Path) -> int:
+    """Packaging check (no window, no settings written): every runtime piece loads in this build."""
+    import importlib
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    lines, ok = [], True
+    try:
+        from . import __version__
+        from .paths import AGENT, MODEL_CATALOG, ROOT
+        lines.append(f"version {__version__}; data root {ROOT}")
+        for mod in ("frida", "anthropic", "cryptography.hazmat.primitives.ciphers.aead", "jwt", "requests", "pefile"):
+            m = importlib.import_module(mod)
+            lines.append(f"import {mod}: ok {getattr(m, '__version__', '')}")
+        lines.append(f"agent {AGENT.exists()} ({AGENT.stat().st_size} B); models {len(models.catalog())} from {MODEL_CATALOG.name}")
+        app = QApplication.instance() or QApplication([sys.argv[0]])
+        app.setStyleSheet(STYLE)
+        from .launcher import load_settings
+        w = Window(load_icon(load_settings()))
+        w.set_setting = lambda key, value, then=None: None
+        lines.append(f"window ok; build badge '{w.build_badge.text()}'; summary '{w.summary.text()}'")
+        lines.append(f"tray available {QSystemTrayIcon.isSystemTrayAvailable()}")
+    except Exception:
+        ok = False
+        lines.append(traceback.format_exc())
+    out.write_text("\n".join(lines + ["OK" if ok else "FAILED"]) + "\n", encoding="utf-8")
+    return 0 if ok else 1
+
+
+def main():
+    if "--selftest" in sys.argv:
+        i = sys.argv.index("--selftest")
+        return selftest(Path(sys.argv[i + 1]) if len(sys.argv) > i + 1 else LOGS / "selftest.txt")
+    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ShinobiNexusTL.Launcher")
+    already = ctypes.windll.kernel32.GetLastError() == 183   # ERROR_ALREADY_EXISTS
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ShinobiNexusTL.Launcher")
+    except (AttributeError, OSError):
+        pass
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP)
+    app.setQuitOnLastWindowClosed(False)
+    app.setStyleSheet(STYLE)
+    from .launcher import load_settings
+    s = load_settings()
+    icon = load_icon(s)
+    app.setWindowIcon(icon)
+    if already:
+        QMessageBox.information(None, APP, "The translator is already running (look for its icon in the system tray).")
+        return 0
+
+    def excepthook(exc, val, tb):
+        LOGS.mkdir(parents=True, exist_ok=True)
+        with open(LOGS / "launcher.log", "a", encoding="utf-8") as f:
+            f.write("".join(traceback.format_exception(exc, val, tb)))
+        QMessageBox.warning(None, APP, f"Unexpected error: {val}\n\nDetails are in {LOGS / 'launcher.log'}")
+    sys.excepthook = excepthook
+
+    w = Window(icon)
+    w.show()
+    code = app.exec()
+    del mutex
+    return code

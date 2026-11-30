@@ -1,0 +1,19 @@
+# The repository holds the app only. Everything else in this folder (game copy, models, data,
+# dictionary, logs, research, builds) stays local: allow-list, so nothing new is published by accident.
+/*
+!/.gitignore
+!/README.md
+!/THIRD_PARTY_NOTICES.md
+!/ShinobiNexusTL.pyw
+!/licenses/
+!/service/
+!/build/
+
+/build/*
+!/build/build.ps1
+!/build/prepare.py
+!/build/ShinobiNexusTL.spec
+!/build/requirements-build.txt
+
+__pycache__/
+*.pyc
