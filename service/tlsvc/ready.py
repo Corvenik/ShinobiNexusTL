@@ -15,6 +15,7 @@ index.json:
 """
 import hashlib
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -25,7 +26,9 @@ from .languages import BY_CODE
 from .paths import READY
 
 REPO = "Newangel105/ShinobiNexusTL"
-BASE = f"https://github.com/{REPO}/releases/download/translations/"
+# SNTL_READY_BASE (testing only): another place to read the list and files from, e.g. a local
+# folder as file:///D:/folder/ to try new translation files before they're published.
+BASE = os.environ.get("SNTL_READY_BASE") or f"https://github.com/{REPO}/releases/download/translations/"
 USER_AGENT = "ShinobiNexusTL-launcher"
 RECORD = "downloaded.json"            # what was downloaded: file -> {language, sha256, title, …}
 MAX_SIZE = 64 << 20

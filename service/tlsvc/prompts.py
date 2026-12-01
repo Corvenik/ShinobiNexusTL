@@ -35,6 +35,8 @@ CONTEXT_LABELS = {
     "choice": "a dialogue choice the player (whom the characters call Sensei) can pick",
     "home": "a line a character says to the player (whom the characters call Sensei) on the home screen",
     "web": "a paragraph of an in-game web page (news or gacha rates); markers stand for its links and formatting. {ref}",
+    "image": "text read by OCR from an in-game picture (a button, banner or title); it may contain OCR mistakes. "
+             "Keep it as short as the original",
 }
 
 
@@ -57,12 +59,13 @@ def user_message(masked_text: str, origin: str, ref: str, glossary_terms, lang: 
     sheet = ref.split("/", 1)[0] if origin == "sheet" else ref
     lines = ["Context: " + CONTEXT_LABELS.get(origin, origin).format(ref=sheet)]
     if glossary_terms:
-        pairs = "; ".join(f"{t.ja} = {t.en}" for t in glossary_terms)
-        if lang.code == "en":
-            lines.append("Glossary (use exactly): " + pairs)
-        else:
+        own = [t for t in glossary_terms if t.form(lang.code)]
+        english = [t for t in glossary_terms if not t.form(lang.code)]
+        if own:
+            lines.append("Glossary (use exactly): " + "; ".join(f"{t.ja} = {t.form(lang.code)}" for t in own))
+        if english:
             lines.append(f"Glossary (official English names; use the established {lang.name} form if one exists, "
-                         f"otherwise keep the name): " + pairs)
+                         f"otherwise keep the name): " + "; ".join(f"{t.ja} = {t.en}" for t in english))
     hint = length_hint(source if source is not None else masked_text, lang)
     if hint:
         lines.append(hint)

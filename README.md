@@ -1,5 +1,7 @@
 # Shinobi NEXUS Translator
 
+**English** · [Português (Brasil)](README.pt-BR.md)
+
 Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's own interface.
 
 > Unofficial fan tool, not affiliated with the game, its publisher or DMM. See [Safety](#safety).
@@ -23,10 +25,10 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 4. **Choose how the game starts (under Game):**
    - **Fast launch:** uses your DMM login without opening DMM Game Player.
    - **DMM Game Player:** the normal way.
-5. **Choose your language (under Language).** Optionally, click **Download** next to
-   *Ready-made: Full English translation*. It covers the story, home-screen lines, choices and menus,
-   so they show translated from the start. When a better version is published, an **Update** button
-   appears there. See [Translation files](#translation-files).
+5. **Choose your language (under Language).** Optionally, click **Download** next to the ready-made
+   translation (English or Brazilian Portuguese). It covers the story, home-screen lines, choices
+   and menus, so they show translated from the start. When a better version is published, an
+   **Update** button appears there. See [Translation files](#translation-files).
 6. **Click ▶ Play.** The app waits in the system tray and closes when the game closes. To quit it at
    any time, right-click its tray icon and choose **Quit**.
 
@@ -50,16 +52,23 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
   `%LOCALAPPDATA%\ShinobiNexusTL`. Uninstalling asks whether to delete them.
 - **Update check:** when its window opens, the app asks GitHub which ready-made translations exist.
   Nothing is downloaded until you click.
-- **Dictionary:** starts empty and fills as you play. Each text is translated once, then shown
-  instantly.
+- **Dictionary:** fills as you play. Each text is translated once, then shown instantly.
 - **Languages:** English, French, German, Spanish, Portuguese (BR/PT), Italian, Dutch, Indonesian,
   Russian, Traditional Chinese. These are the ones the game's font can display.
-- **Long text** wraps, or shrinks a little, to fit its box.
+- **Long text** wraps, or shrinks a little, to fit its box. Lines typed out letter by letter show the
+  whole translation.
 - **Fast launch falls back to DMM Game Player** when it can't start the game directly (an update is
   pending, the login expired, or the app isn't tunneled).
 - **News and gacha-rate pages** are translated inside the game's own browser before they're shown,
   keeping their layout and links.
-- **Not translated:** text drawn inside pictures (banners, title cards), and voice.
+- **Text in pictures** (buttons drawn as images, sentences in help pictures and gacha descriptions)
+  is read on your PC and its translation shown over it, in the button's own colour. Banner art,
+  logos and the character screens' labels are left alone, and nothing is read while the news is
+  open. Switch it under **Text in pictures**; the text reader (46 MB) downloads the first time you
+  play. To hide it for a moment: tray icon → **Show translations of pictures**.
+- **Resizable window:** under **Game**, tick *Let me resize the game window*. It keeps the game's
+  shape, and the game redraws at the new size.
+- **Not translated:** voice.
 
 ## Translation files
 
@@ -73,8 +82,9 @@ break, `\=` an equals sign. Lines starting with `//` are comments; `// language:
   data folder.
 - **Your own files:** the `translations` folder in the install folder (**Open translations folder**
   in the app). Every file there is used for its language.
-- **What wins:** your own files, then the ready-made translation, then the app's own translations.
-  Text that isn't in any file is still translated by your engine.
+- **What wins:** your own files, then the glossary's exact terms (names, stat labels), then the
+  ready-made translation, then the app's own translations. Text that isn't in any of them is
+  translated by your engine.
 - **Several files of your own:** they're combined in name order; a later file wins where both have a
   line.
 - **Sharing:** **Export my translations…** saves everything you have (files plus your own dictionary)
@@ -86,6 +96,8 @@ break, `\=` an equals sign. Lines starting with `//` are comments; `// language:
   play.
 - **News pages:** to translate them, the app switches on the debugging port of the game's embedded
   browser while the game runs (on `127.0.0.1` only, so only programs on your PC can reach it).
+- **Text in pictures:** the game window's picture is read on your PC and never sent anywhere. Only
+  the Japanese text found in it goes to your engine, like any other text.
 - **It doesn't hide itself** from any protection.
 - **Terms of service:** the game's terms (Art. 13) prohibit third-party tools, client
   modification, and use outside Japan. The risk to your account is yours to weigh.
@@ -96,6 +108,7 @@ break, `\=` an equals sign. Lines starting with `//` are comments; `// language:
 |---|---|
 | "could not attach to the game" | Run the app as administrator |
 | "self-test failed" (local model) | Try another model or update your GPU driver |
+| A translation of a picture covers something it shouldn't | Tray icon → **Show translations of pictures**, or switch off **Text in pictures** |
 | Anything else | Check `data\logs\launcher.log` in the data folder |
 
 ## From source
@@ -108,7 +121,9 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1     # build the install
 
 ## Credits
 
-- [DanteTL](https://github.com/nhmelo/danteTL) (Apache-2.0): UI style, model list, cloud providers.
+- [DanteTL](https://github.com/nhmelo/danteTL) (Apache-2.0): UI style, model list, cloud providers,
+  the overlay for text in pictures.
+- [MeikiOCR](https://github.com/rtr46/meikiocr) (Apache-2.0): reading Japanese in pictures.
 - [DMMGamePlayerFastLauncher](https://github.com/fa0311/DMMGamePlayerFastLauncher) (MIT): the
   silent DMM launch.
 

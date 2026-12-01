@@ -1,22 +1,55 @@
-# Glossary: ja<TAB>en<TAB>kind<TAB>note<TAB>source
+# Glossary: ja<TAB>en<TAB>kind<TAB>note<TAB>source, then optional columns named by language code (pt-BR, …)
+# with the form to use in that language; left empty, the English form is given and kept or adapted.
 # Every term is injected into translation requests where it appears, and checked in the output.
 # Lines starting with # are ignored. Edit freely: an edited glossary is never replaced by app updates.
-ja	en	kind	note	source
+ja	en	kind	note	source	pt-BR
 閃乱カグラ	Senran Kagura	franchise		official English releases
 シノビNEXUS	Shinovi NEXUS	title	romanisation used by the publisher	hpgames.jp/shinovi-nexus, X @shinovi_nexus
 シノビマスター 閃乱カグラ NEW LINK	Shinobi Master Senran Kagura: New Link	title	the previous game (2019)	English release (Nutaku)
-死塾月閃女学館	Gessen Girls' Academy	school		Senran Kagura Estival Versus (English release)
-秘立蛇女子学園	Hebijo Clandestine Girls' Academy	school		Senran Kagura Shinovi Versus (English release)
-輝立天翔学院	Kiritsu Tensho Academy	school	new academy in this game	Senran Kagura wiki
-半蔵学院	Hanzo National Academy	school		Senran Kagura Burst (English release)
-秘伝忍法	Secret Ninja Art	term		Senran Kagura Shinovi Versus (English release)
-忍転身	Shinobi Transformation	term		Senran Kagura Shinovi Versus (English release)
-忍法	Ninja Art	term	matches Secret Ninja Art	project choice
-先生	Sensei	term	what the characters call the player	project choice
-忍魂	Shinobi Soul	currency	premium currency (有償 = paid, 無償 = free)	project choice
-忍務	Mission	term	pun on 任務 (mission)	project choice
-忍気	Shinobi Energy	term	resource spent on Ninja Arts	project choice
-忍茶	Shinobi Tea	item	restores stamina (大 = Large)	project choice, like Shinobi Soul
+シノネクパス	Shinonex Pass	term	the game's monthly pass (シノネク = Shinobi NEXUS)	project choice	Passe Shinonex
+シノビスパ	Shinovi Spa	term	the spa on the home screen	the game's own button art: "-SHINOVI SPA-"	Shinovi Spa
+シノネク	Shinonex	title	short for Shinobi NEXUS	the game's DMM product id (shinonex)
+死塾月閃女学館	Gessen Girls' Academy	school		Senran Kagura Estival Versus (English release)	Academia Feminina Gessen
+秘立蛇女子学園	Hebijo Clandestine Girls' Academy	school		Senran Kagura Shinovi Versus (English release)	Academia Feminina Clandestina Hebijo
+輝立天翔学院	Kiritsu Tensho Academy	school	new academy in this game	Senran Kagura wiki	Academia Kiritsu Tensho
+半蔵学院	Hanzo National Academy	school		Senran Kagura Burst (English release)	Academia Nacional Hanzo
+秘伝忍法	Secret Ninja Art	term		Senran Kagura Shinovi Versus (English release)	Arte Ninja Secreta
+忍転身	Shinobi Transformation	term		Senran Kagura Shinovi Versus (English release)	Transformação Shinobi
+忍法	Ninja Art	term	matches Secret Ninja Art	project choice	Arte Ninja
+先生	Sensei	term	what the characters call the player	project choice	Sensei
+忍魂	Shinobi Soul	currency	premium currency (有償 = paid, 無償 = free)	project choice	Alma Shinobi
+忍務	Mission	term	pun on 任務 (mission)	project choice	Missão
+忍気	Shinobi Energy	term	resource spent on Ninja Arts	project choice	Energia Shinobi
+忍茶	Shinobi Tea	item	restores stamina (大 = Large)	project choice, like Shinobi Soul	Chá Shinobi
+物攻	P.ATK	label	stat panels: only a whole label, so sentences keep full words	project choice	ATQ F.
+物防	P.DEF	label		project choice	DEF F.
+術攻	N.ATK	label	術 = ninjutsu	project choice	ATQ N.
+術防	N.DEF	label		project choice	DEF N.
+物理攻撃力	P.ATK	label		project choice	ATQ F.
+物理防御力	P.DEF	label		project choice	DEF F.
+忍術攻撃力	N.ATK	label		project choice	ATQ N.
+忍術防御力	N.DEF	label		project choice	DEF N.
+会心	CRIT	label		project choice	CRÍT.
+消費	Cost	label	energy cost of a Ninja Art	project choice	Custo
+妨害	Disrupt	label	character role (攻撃 Attack, 防御 Defense, 補助 Support)	project choice	Interferência
+忍気	Energy	label	the stat; in sentences it's Shinobi Energy	project choice	Energia
+今日１日表示しない	Hide for today	label	checkbox next to the close button	project choice	Ocultar hoje
+妖魔	Yoma	term	monsters that appear when ninja blood is shed (drawn with the reading ようま)	Senran Kagura English releases	Yoma
+コミュ	Talk	label	home-screen button (speech bubble): conversations with the characters	project choice	Conversar
+交換<space=0.15em>pt	Exch. pt	label	exchange points beside Exchange List on the gacha screen: a narrow box	project choice	Pt troca
+あと	Left:	label	shown on its own before a countdown (あと + 62時間58分)	project choice	Faltam:
+{0}時間{1}分	{0}h {1}m	label	countdowns: {0} etc. are the numbers	project choice	{0}h {1}min
+{0}日{1}時間{2}分	{0}d {1}h {2}m	label		project choice	{0}d {1}h {2}min
+{0}時間前	{0}h ago	label		project choice	Há {0}h
+{0}分前	{0}m ago	label		project choice	Há {0}min
+{0}回	{0}x	label		project choice	{0}x
+{0}日{1}回限定！	Limit {1}x per {0} day!	label	gacha button badge (1日1回限定！)	project choice	Limite: {1}x a cada {0} dia!
+{0}/{1} {2}:{3}まで	Until {0}/{1} {2}:{3}	label	まで after a date: until	project choice	Até {0}/{1} {2}:{3}
+{0}/{1}/{2} {3}:{4}まで	Until {0}/{1}/{2} {3}:{4}	label		project choice	Até {0}/{1}/{2} {3}:{4}
+{0}/{1}/{2} {3}:{4} まで	Until {0}/{1}/{2} {3}:{4}	label		project choice	Até {0}/{1}/{2} {3}:{4}
+{0}/{1}/{2}まで	Until {0}/{1}/{2}	label		project choice	Até {0}/{1}/{2}
+{0}/{1}まで	Until {0}/{1}	label		project choice	Até {0}/{1}
+次回から表示しない	Don't show again	label		project choice	Não mostrar mais
 紅姫	Benihime	name	Hebijo	official site (character/benihime)
 紅ちゃん	Beni-chan	name	Benihime's nickname	official reading of 紅姫
 嘉神	Kagami	name	Hebijo	official site (character/kagami)

@@ -13,7 +13,9 @@ import re
 TOKEN = "⟦{}⟧"
 TOKEN_RE = re.compile(r"⟦(\d+)⟧")
 TAG = r"<[^<>\n]{1,80}>"
-FMT = r"\{\{|\}\}|\{\d+(?:,\s*-?\d+)?(?::[^{}\n]*)?\}"
+# .NET format items, escaped braces, and named placeholders the game fills in ({player}: the
+# player's name in story lines)
+FMT = r"\{\{|\}\}|\{\d+(?:,\s*-?\d+)?(?::[^{}\n]*)?\}|\{[A-Za-z_]\w*\}"
 MARKUP_RE = re.compile(f"{TAG}|{FMT}")                 # single items (used to spot markup)
 MASK_RE = re.compile(f"(?:{TAG})+|{FMT}")              # tag runs merged into one marker
 

@@ -28,6 +28,9 @@ app = Analysis(
     hiddenimports=[
         "tlsvc.cloud.chatgpt", "tlsvc.cloud.ollama", "tlsvc.cloud.providers", "tlsvc.cloud.secrets",
         "jwt", "cryptography.hazmat.primitives.ciphers.aead", "anthropic",
+        # text in pictures (imported when a session starts)
+        "tlsvc.ocr.session", "tlsvc.ocr.overlay", "tlsvc.ocr.meiki", "tlsvc.ocr.capture", "tlsvc.ocr.models",
+        "numpy", "onnxruntime",
     ],
     excludes=["tkinter", "_tkinter"],
 )
@@ -36,7 +39,7 @@ helper = Analysis(
     pathex=[str(SERVICE)],
     datas=[(str(TLSVC / "defaults"), "tlsvc/defaults")],
     hiddenimports=["cryptography.hazmat.primitives.ciphers.aead"],
-    excludes=["tkinter", "_tkinter", "PySide6", "shiboken6", "frida", "anthropic", "jwt"],
+    excludes=["tkinter", "_tkinter", "PySide6", "shiboken6", "frida", "anthropic", "jwt", "numpy", "onnxruntime"],
 )
 
 app_exe = EXE(PYZ(app.pure), app.scripts, [], exclude_binaries=True, name=APP_NAME, debug=False, strip=False,

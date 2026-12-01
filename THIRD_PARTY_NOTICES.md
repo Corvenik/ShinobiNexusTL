@@ -22,6 +22,23 @@ Adapted, with changes, in this project:
 | `service/tlsvc/cloud/secrets.py` | `translation/cloud/credentials.py`, `protected_store.py` | Credential Manager and DPAPI storage |
 | `service/tlsvc/cloud/ollama.py` | Ollama support | Adapted |
 | `service/tlsvc/models.json` | Curated model list | Pinned model list (repository revisions and SHA-256) |
+| `service/tlsvc/ocr/overlay.py`, `capture.py` | `src/dantetl/ui/overlay.py`, `text_layout.py`, `capture/windows.py` | Click-through overlay window and English text layout; boxes take the colour around the text; capture of the game window only |
+| `service/tlsvc/ocr/models.py` | `src/dantetl/ocr/models.py` | The same pinned MeikiOCR model revisions and SHA-256, downloaded with this app's verified download |
+
+## MeikiOCR
+
+- Source: https://github.com/rtr46/meikiocr (models: https://huggingface.co/rtr46)
+- License: Apache License 2.0 (full text in `licenses/MeikiOCR-LICENSE.txt`)
+
+`service/tlsvc/ocr/meiki.py` adapts its `ocr.py` (meikiocr 0.3.5): the same ONNX models,
+preprocessing, recognition and box merging. Changes: models come from the app's own verified
+download, OpenCV's resize is replaced by an equivalent numpy one, CPU only with two threads.
+
+## Runtime libraries
+
+Bundled in the installer, each under its own license: ONNX Runtime (MIT, Microsoft), NumPy (BSD-3-Clause),
+FlatBuffers and Protocol Buffers (Apache-2.0 / BSD-3-Clause), PySide6 / Qt (LGPLv3), Frida (wxWindows
+Library Licence), and the Python packages listed in `service/requirements.lock.txt`.
 
 ## DMMGamePlayerFastLauncher
 

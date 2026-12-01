@@ -23,7 +23,9 @@ from .glossary import Glossary
 from .hook import HookSession
 from .live import LiveTranslator
 from .llama import free_port
+from .ocr.text import OwnedText
 from .webview import WebTranslator
+from .window import Resizer
 from .paths import GLOSSARY, LOGS, SANDBOX_EXE, SETTINGS, TM_PATH, export_path
 
 DEFAULTS = {
@@ -43,6 +45,8 @@ DEFAULTS = {
     "ctx": 8192,
     "fit_text": True,                # wrap/auto-size translated text that would overflow its box
     "translate_web": True,           # translate the in-game web pages (news, gacha rates) in place
+    "ocr": True,                     # translate text drawn in pictures (buttons, banners), as an overlay
+    "resizable_window": False,       # let the player resize the game window (window.py)
     "close_with_game": True,
     "allow_new_engine": False,       # hook a Unity/IL2CPP version never validated before
 }
@@ -74,14 +78,9 @@ def game_dir(settings):
 
 
 def dictionary_pairs(lang="en"):
-    """What the hook gets: the app's own translations, overridden by the translation files."""
-    tm = TM(TM_PATH, lang)
-    try:
-        table = {r["source"]: r["translation"] for r in tm.translated(RANK["provisional"])}
-    finally:
-        tm.close()
-    table.update(packs.merged(lang))
-    return [[s, t] for s, t in table.items()]
+    """What the hook gets: everything already known (see dictionary.py for what wins)."""
+    from .dictionary import table
+    return [[s, t] for s, t in table(lang).items()]
 
 
 def export_dictionary(lang="en"):
@@ -152,9 +151,10 @@ class Controller:
     def _play(self):
         s = self.settings
         lang = s.get("target_lang", "en")
-        engine = live = hook = prov = web = None
+        engine = live = hook = prov = web = resizer = None
         pid, closed = None, False
         agent = {}
+        owned = OwnedText()   # Japanese the game showed as text (hook, news pages): never read by OCR
         self._web_port = None
         try:
             mode = s["launch_mode"]
@@ -176,16 +176,21 @@ class Controller:
                 prov = engine.start()
 
                 def reply(source, translation):
+                    owned.discard(source)      # English on screen now: Japanese like it is a picture
                     if hook is not None:
                         hook.post({"type": "tr", "source": source, "translation": translation})
 
-                live = LiveTranslator(prov, reply, self.emit, skip_memory=self.test_force_live, lang=lang)
+                # a text the engine can't translate is no longer the hook's: text in pictures may read it
+                live = LiveTranslator(prov, reply, self.emit, skip_memory=self.test_force_live, lang=lang,
+                                      gave_up=owned.discard)
                 live.start()
 
                 def on_message(p):
                     kind = p.get("kind")
-                    if kind == "miss" and live is not None:
-                        live.miss(p["text"], p.get("via", ""), p.get("comp", ""))
+                    if kind == "miss":
+                        owned.add(p["text"])
+                        if live is not None:
+                            live.miss(p["text"], p.get("via", ""), p.get("comp", ""))
                     elif kind == "stats":
                         agent.update(p)
                     elif kind == "ready":
@@ -199,6 +204,8 @@ class Controller:
                         self.emit("log", f"hook error ({p.get('where')}): {p.get('message', '')[:300]}")
                     elif kind in ("hooked", "hook-missing"):
                         self.emit("log", f"{kind}: {p.get('label')}")
+                    elif kind == "resolution":
+                        self.emit("log", f"Game window resized to {p.get('width')}x{p.get('height')}")
                     elif kind == "detached":
                         self.emit("log", f"hook detached: {p.get('reason')}")
 
@@ -214,8 +221,13 @@ class Controller:
             if pid is None:
                 return
             if hook and self._web_port:
-                web = WebTranslator(self._web_port, lang, prov, live, self.emit)
+                web = WebTranslator(self._web_port, lang, prov, live, self.emit, owned)
                 web.start()
+            if hook:   # the window starts reading text in pictures (OCR) if that's on
+                self.emit("session", {"pid": pid, "lang": lang, "provider": prov, "owned": owned, "live": live})
+            if hook and s.get("resizable_window"):
+                resizer = Resizer(pid, hook.post, self.emit)
+                resizer.start()
 
             if not hook:
                 state = "translation off"
@@ -246,6 +258,10 @@ class Controller:
                         if hook:
                             hook.detach()
                             self._attach(hook, pid, pairs)
+                            self.emit("session", {"pid": pid, "lang": lang, "provider": prov, "owned": owned,
+                                                  "live": live})
+                        if resizer:
+                            resizer.pid = pid
                         started = 0
                         continue
                 closed = True
@@ -255,6 +271,18 @@ class Controller:
             self.emit("error", f"{e}")
             self._logf.write(traceback.format_exc() + "\n")
         finally:
+            if resizer:
+                resizer.stop()
+            if agent:
+                self.emit("log", f"Game text: {agent.get('hit', 0)} shown from the dictionary, {agent.get('applied', 0)} "
+                                 f"translated live, {agent.get('fitted', 0)} fitted to their box, "
+                                 f"{agent.get('story', 0)} story lines typed out in English by the game, "
+                                 f"{agent.get('revealed', 0)} typed-out steps lengthened")
+            if live:
+                st = live.stats
+                self.emit("log", f"Live translation: {st.get('translated', 0)} new, {st.get('from_memory', 0)} from "
+                                 f"memory, {st.get('failed', 0)} failed, {st.get('queued', 0)} still queued"
+                                 + (f", {st['errors']} errors" if st.get("errors") else ""))
             if web:
                 web.stop()
                 self.emit("log", f"Web pages: {web.stats['pages']} opened, {web.stats['translated']} paragraphs "

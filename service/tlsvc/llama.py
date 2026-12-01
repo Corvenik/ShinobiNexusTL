@@ -119,6 +119,9 @@ class _Job:
 _JOB = None
 
 
+SLOTS = 3
+
+
 class Server:
     def __init__(self, model, gpu_layers="auto", ctx=8192, cpu_only=False):
         self.model = model
@@ -140,8 +143,13 @@ class Server:
             raise FileNotFoundError("llama.cpp runtime missing")
         LOGS.mkdir(parents=True, exist_ok=True)
         self.port = free_port()
+        # Three slots on a GPU: game text, news pages and text in pictures are translated side by side
+        # instead of queueing behind each other. The context is shared, so it grows to keep 4096
+        # tokens per request.
+        slots = 1 if self.cpu_only else SLOTS
+        ctx = max(int(self.ctx), 4096 * slots)
         cmd = [str(server_exe()), "-m", str(self.model.path), "--host", "127.0.0.1", "--port", str(self.port),
-               "-c", str(self.ctx), "-np", "1", "--jinja"]
+               "-c", str(ctx), "-np", str(slots), "--jinja"]
         cmd += ["-dev", "none", "-ngl", "0"] if self.cpu_only else ["-ngl", str(self.gpu_layers)]
         log = open(self.log_path, "w", encoding="utf-8", errors="replace")
         self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

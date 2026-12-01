@@ -442,6 +442,8 @@ class Window(QMainWindow):
         self.ready_offers = None       # ready-made translations listed on GitHub (None: not known yet)
         self.ready_error = ""
         self.ready_busy = False
+        self.ocr = None                # text in pictures (OCR) for the running session
+        self.overlay = None
         self.verdict = None
         self.quit_after_finish = False
 
@@ -470,7 +472,9 @@ class Window(QMainWindow):
         body.addWidget(self.cloud_card)
         body.addWidget(self._game_card())
         body.addWidget(self._language_card())
-        foot = muted("Interface and cloud providers adapted from DanteTL (Apache-2.0). Silent DMM launch method from "
+        body.addWidget(self._ocr_card())
+        foot = muted("Interface, cloud providers and the picture overlay adapted from DanteTL (Apache-2.0); text in "
+                     "pictures read with MeikiOCR (Apache-2.0). Silent DMM launch method from "
                      "DMMGamePlayerFastLauncher (MIT). See licenses\\ and THIRD_PARTY_NOTICES.md.")
         body.addWidget(foot)
         body.addStretch(1)
@@ -481,6 +485,7 @@ class Window(QMainWindow):
         self.refresh_cloud()
         self.refresh_memory()
         self.refresh_packs()
+        self.refresh_ocr()
         self.load_ready()
         self.check_build()
 
@@ -899,6 +904,11 @@ class Window(QMainWindow):
         self.close_cb.setChecked(bool(self.s.get("close_with_game", True)))
         self.close_cb.toggled.connect(lambda v: self.set_setting("close_with_game", bool(v)))
         lay.addWidget(self.close_cb)
+        self.resize_cb = QCheckBox("Let me resize the game window (it keeps its shape, and the game redraws at "
+                                   "the new size)")
+        self.resize_cb.setChecked(bool(self.s.get("resizable_window", False)))
+        self.resize_cb.toggled.connect(lambda v: self.set_setting("resizable_window", bool(v)))
+        lay.addWidget(self.resize_cb)
         self.refresh_launch()
         return w
 
@@ -1104,6 +1114,109 @@ class Window(QMainWindow):
         QMessageBox.information(self, APP, f"Saved {n:,} translations to {path}.\n\nAnyone can use this file by "
                                            "importing it (or putting it in their translations folder).")
 
+    # ------------------------------------------------------------ text in pictures (OCR)
+    def _ocr_card(self):
+        w, lay = card("Text in pictures", "Some buttons, banners and titles are pictures with Japanese drawn in, "
+                                          "which no text translation can reach. This reads them on your PC and shows "
+                                          "the translation over them. Text the game shows as text is never read here, "
+                                          "so nothing is translated twice.")
+        self.ocr_cb = QCheckBox("Translate text in pictures")
+        self.ocr_cb.setChecked(bool(self.s.get("ocr", True)))
+        self.ocr_cb.toggled.connect(lambda v: self.set_setting("ocr", bool(v), self.refresh_ocr))
+        lay.addWidget(self.ocr_cb)
+        self.ocr_label = muted()
+        lay.addWidget(self.ocr_label)
+        return w
+
+    def refresh_ocr(self):
+        from .ocr import models as ocr_models
+        if not self.s.get("ocr", True):
+            self.ocr_label.setText("Off: only text the game shows as text is translated.")
+        elif ocr_models.ready():
+            self.ocr_label.setText("Text reader ready. It uses a little CPU while you play, and the translations "
+                                   "show only while the game is in front (tray icon → Show translations of "
+                                   "pictures turns them off).")
+        else:
+            self.ocr_label.setText(f"The text reader ({ocr_models.SIZE / 1e6:.0f} MB, from Hugging Face) downloads "
+                                   "automatically the first time you play.")
+
+    def start_ocr(self, info):
+        """Start reading text in pictures for a play session (runs once the hook is in)."""
+        self.stop_ocr()
+        if not self.s.get("ocr", True):
+            return
+
+        def run():
+            from .ocr import models as ocr_models
+            from .ocr.session import OcrSession
+            try:
+                if not ocr_models.ready():
+                    self.ctl.emit("log", "Downloading the text reader for pictures (first time only)")
+                    ocr_models.ensure(lambda what, d, t: self.bus.event.emit("progress", (f"{what} text reader", d, t)))
+                session = OcrSession(info["pid"], info["lang"], info.get("provider"), info.get("owned"),
+                                     info.get("live"),
+                                     on_scene=lambda rect, labels: self.bus.event.emit("ocr-scene", (rect, labels)),
+                                     emit=lambda kind, p=None: self.ctl.emit(kind, p))
+                session.start()
+                self.ctl.emit("log", "Reading text in pictures")
+                self.bus.event.emit("ocr-started", session)
+            except Exception as e:
+                self.ctl.emit("log", f"Text in pictures couldn't start: {e}")
+
+        threading.Thread(target=run, name="ocr-start", daemon=True).start()
+
+    def stop_ocr(self):
+        session, self.ocr = self.ocr, None
+        if session is not None:
+            st = session.stats
+            self.ctl.emit("log", f"Text in pictures: {st['reads']} reads, {st['translated']} translated, "
+                                 f"{st['from_dictionary']} from the dictionary ({session.capture_mode} capture)")
+            threading.Thread(target=session.stop, name="ocr-stop", daemon=True).start()
+        if self.overlay is not None:
+            self.overlay.show_scene(None, [])
+
+    def save_screenshot(self):
+        """The game window as the player sees it, translations of pictures included. Windows' own
+        screenshots can't show those when the overlay has to be kept out of screen capture."""
+        from datetime import datetime
+        from PySide6.QtGui import QImage
+        from .ocr import capture
+        from .ocr.overlay import items, paint
+        try:
+            running = game.processes()
+            hwnd = capture.find_game_window(running[0][0]) if running else None
+            rect = capture.client_rect(hwnd) if hwnd else None
+            if rect is None:
+                raise RuntimeError("the game window isn't open")
+            frame = capture.grab_window(hwnd, rect)
+            if frame is None:
+                frame = capture.grab(rect)
+            h, w = frame.shape[:2]
+            img = QImage(frame.tobytes(), w, h, 4 * w, QImage.Format.Format_RGB32).copy()
+            labels = self.ocr.labels() if self.ocr is not None else []
+            if labels:
+                painter = QPainter(img)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                paint(painter, items(labels, w, h))
+                painter.end()
+            folder = Path.home() / "Pictures" / "Screenshots"
+            folder.mkdir(parents=True, exist_ok=True)
+            out = folder / f"Shinobi NEXUS {datetime.now():%Y-%m-%d %H%M%S}.png"
+            if not img.save(str(out)):
+                raise OSError(f"couldn't write {out}")
+            message = f"Screenshot saved: {out}"
+        except Exception as e:
+            message = f"Couldn't save a screenshot: {e}"
+        self.ctl.emit("log", message)
+        if self.tray is not None:
+            self.tray.showMessage(APP, message, QSystemTrayIcon.MessageIcon.Information, 4000)
+
+    def toggle_image_translations(self, visible):
+        if self.ocr is not None:
+            self.ocr.set_visible(visible)
+        if not visible and self.overlay is not None:
+            self.overlay.show_scene(None, [])
+
     def language_changed(self):
         self.refresh_memory()
         self.refresh_ready()
@@ -1253,6 +1366,14 @@ class Window(QMainWindow):
         self.tray_stop.setEnabled(False)
         self.tray_stop.triggered.connect(self.stop)
         menu.addAction(self.tray_stop)
+        self.tray_images = QAction("Show translations of pictures", self)
+        self.tray_images.setCheckable(True)
+        self.tray_images.setChecked(True)
+        self.tray_images.toggled.connect(self.toggle_image_translations)
+        menu.addAction(self.tray_images)
+        shot = QAction("Save screenshot with translations", self)
+        shot.triggered.connect(lambda: QTimer.singleShot(400, self.save_screenshot))   # once the menu has closed
+        menu.addAction(shot)
         menu.addSeparator()
         quit_ = QAction("Quit", self)
         quit_.triggered.connect(self.quit_app)
@@ -1365,6 +1486,25 @@ class Window(QMainWindow):
             if prov == self.provider_key():
                 self.fill_cloud_models()
                 self.cred_status.setText(f"{len(rows)} models available.")
+        elif kind == "session":
+            self.start_ocr(p)
+        elif kind == "ocr-started":
+            if self.ctl.busy():
+                self.ocr = p
+                if self.tray is not None and not self.tray_images.isChecked():
+                    p.set_visible(False)
+            else:                          # the session ended while it was starting
+                threading.Thread(target=p.stop, daemon=True).start()
+        elif kind == "ocr-scene":
+            rect, labels = p
+            if self.ocr is None or (self.tray is not None and not self.tray_images.isChecked()):
+                rect, labels = None, []
+            if self.overlay is None and labels:
+                from .ocr.overlay import Overlay
+                self.overlay = Overlay()
+            if self.overlay is not None:
+                self.overlay.set_excluded(self.ocr is not None and self.ocr.capture_mode == "screen")
+                self.overlay.show_scene(rect, labels)
         elif kind == "ready-index":
             offers, err = p
             if offers is not None:
@@ -1394,10 +1534,12 @@ class Window(QMainWindow):
             self.refresh_cloud()
             self.cred_status.setText(str(p))
         elif kind == "finished":
+            self.stop_ocr()
             self.set_busy(False)
             self.s["allow_new_engine"] = False
             self.status.setText("Ready")
             self.refresh_memory()
+            self.refresh_ocr()
             if self.quit_after_finish:
                 QApplication.instance().quit()
                 return
@@ -1440,9 +1582,14 @@ def selftest(out: Path) -> int:
         from . import __version__
         from .paths import AGENT, MODEL_CATALOG, ROOT
         lines.append(f"version {__version__}; data root {ROOT}")
-        for mod in ("frida", "anthropic", "cryptography.hazmat.primitives.ciphers.aead", "jwt", "requests", "pefile"):
+        for mod in ("frida", "anthropic", "cryptography.hazmat.primitives.ciphers.aead", "jwt", "requests", "pefile",
+                    "numpy", "onnxruntime", "websocket"):
             m = importlib.import_module(mod)
             lines.append(f"import {mod}: ok {getattr(m, '__version__', '')}")
+        import onnxruntime   # the text reader's native runtime loads
+        lines.append(f"onnxruntime providers {onnxruntime.get_available_providers()}")
+        from .ocr import overlay as _overlay, session as _session   # noqa: F401
+        lines.append("text in pictures: modules ok")
         lines.append(f"agent {AGENT.exists()} ({AGENT.stat().st_size} B); models {len(models.catalog())} from {MODEL_CATALOG.name}")
         app = QApplication.instance() or QApplication([sys.argv[0]])
         app.setStyleSheet(STYLE)

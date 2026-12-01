@@ -1,8 +1,9 @@
 """One translation pipeline for the CLI, bulk preparation and live play:
 mask markup -> provider -> restore + verify -> glossary check, with one deterministic retry.
-Markup that wraps the whole text is set aside and put back after translation. When a line's only
-markup is <br> and the model keeps dropping it, the line is retried with ordinary line breaks,
-which the game's text renderer shows the same way."""
+Markup that wraps the whole text is set aside and put back after translation. When the model keeps
+getting a line with <br> wrong, the line is retried with ordinary line breaks instead, which the
+game's text renderer shows the same way (other markup stays protected). As a last resort, a line is
+translated without its colours and sizes (icons, line breaks and placeholders stay)."""
 import re
 import time
 
@@ -12,23 +13,48 @@ from .providers import EmptyOutput, unwrap_quotes
 
 
 _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
+# formatting tags (colour, style, size, spacing…), not icons (<sprite …>) or line breaks
+_STYLING = re.compile(r"<(?!/?(?:sprite|br)\b)[^<>\n]{1,80}>", re.IGNORECASE)
+# furigana drawn as markup: the word, a step back, then its reading small and raised
+# (妖魔<space=-2em><voffset=1em><size=40%><mspace=1.67em>ようま</mspace></size></voffset>). Only the word is
+# translated: with the markup the model kept 妖魔 and spelled out the reading over the English.
+_RUBY = re.compile(r"(?:<line-height=[\d.]+%>)?([^<]*)<space=-?[\d.]+em><voffset=-?[\d.]+em><size=[\d.]+%>"
+                   r"<mspace=[\d.]+em>[^<]*</mspace></size></voffset>", re.IGNORECASE)
 
 
 def translate(prov, gl: Glossary, src: str, origin: str, ref: str):
     """Return (translation or None, checks dict). None means: do not use (checks say why)."""
+    exact = gl.exact(src, getattr(getattr(prov, "target", None), "code", "en"))
+    if exact:   # the whole text is a glossary term or label: its form, not the model's
+        return exact, {"errors": [], "warnings": [], "seconds": 0.0, "attempts": 0, "glossary": True}
+    if _RUBY.search(src):
+        return translate(prov, gl, _RUBY.sub(r"\1", src), origin, ref)
+    if origin == "story" and (_BR.search(src) or "\n" in src):
+        # story lines wrap by themselves in the game's box (the hook drops their Japanese line breaks
+        # too): the model gets the sentence whole instead of guessing where a break goes in English
+        return translate(prov, gl, _BR.sub("", src).replace("\n", ""), origin, ref)
     head, core, tail = outer_markup(src)
     if head:
         text, checks = translate(prov, gl, core, origin, ref)
         return (head + text + tail if text is not None else None), checks
     text, checks = _translate(prov, gl, src, origin, ref)
-    if text is None:
-        _, tokens = protect(src)
-        if tokens and all(_BR.fullmatch(t) for t in tokens):
-            plain, retry = _translate(prov, gl, _BR.sub("\n", src), origin, ref)
-            if plain is not None:
-                retry["warnings"] = retry.get("warnings", []) + ["<br> markers became line breaks"]
-                retry["attempts"] = checks.get("attempts", 0) + retry.get("attempts", 0)
-                return plain, retry
+    if text is None and _BR.search(src):
+        # the model keeps losing a <br> (real case: a skill description with highlighted numbers):
+        # ordinary line breaks look the same in the game, and the other markup stays protected
+        plain, retry = _translate(prov, gl, _BR.sub("\n", src), origin, ref)
+        if plain is not None:
+            retry["warnings"] = retry.get("warnings", []) + ["<br> markers became line breaks"]
+            retry["attempts"] = checks.get("attempts", 0) + retry.get("attempts", 0)
+            return plain, retry
+    if text is None and _STYLING.search(src):
+        # last resort (real case: the data-download dialog, a red size and a small-print section): the
+        # text without its colours and sizes beats Japanese; icons, line breaks and placeholders stay
+        bare = _STYLING.sub("", _BR.sub("\n", src))
+        plain, retry = _translate(prov, gl, bare, origin, ref)
+        if plain is not None:
+            retry["warnings"] = retry.get("warnings", []) + ["formatting dropped: the model couldn't keep it"]
+            retry["attempts"] = checks.get("attempts", 0) + retry.get("attempts", 0)
+            return plain, retry
     return text, checks
 
 
@@ -59,8 +85,8 @@ def _translate(prov, gl: Glossary, src: str, origin: str, ref: str):
             reminder = f"(Your answer must contain each of these markers exactly once: {markers})"
         text, errors, warnings, raw = attempt(reminder, 0.0)
         attempts = 2
-    if text and not errors and target == "en":   # glossary terms are English names
-        warnings += Glossary.check(text, terms)
+    if text and not errors:                       # the terms' forms for the target language
+        warnings += Glossary.check(text, terms, target)
     checks = {"errors": errors, "warnings": warnings, "seconds": round(time.perf_counter() - t0, 2),
               "attempts": attempts}
     if errors:

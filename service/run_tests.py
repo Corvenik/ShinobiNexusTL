@@ -566,12 +566,15 @@ class WebPages(unittest.TestCase):
             closed = False
             applied = {}
 
-            def apply(self, item_id, translation):
+            def apply(self, item_id, translation, plain=False):
                 Page.applied[item_id] = translation
 
+        from tlsvc import dictionary
         with tempfile.TemporaryDirectory() as d:
             old_tm, old_packs, old_ready = webview.TM_PATH, packs.TRANSLATIONS, packs.READY
+            old_dict = dictionary.TM_PATH, dictionary.GLOSSARY
             webview.TM_PATH, packs.TRANSLATIONS, packs.READY = Path(d) / "tm.sqlite", Path(d) / "translations", Path(d) / "ready"
+            dictionary.TM_PATH, dictionary.GLOSSARY = Path(d) / "tm.sqlite", Path(d) / "none.tsv"
             try:
                 packs.write(packs.TRANSLATIONS / "en.txt", "en", [("お知らせ", "News")])
                 web = webview.WebTranslator(0, "en", Engine(), None)
@@ -588,6 +591,7 @@ class WebPages(unittest.TestCase):
                 threading_start.join(5)            # closes its dictionary connection
             finally:
                 webview.TM_PATH, packs.TRANSLATIONS, packs.READY = old_tm, old_packs, old_ready
+                dictionary.TM_PATH, dictionary.GLOSSARY = old_dict
         self.assertEqual(Page.applied[1], "News")
         self.assertEqual(Page.applied[2], "<x1>Apology</x1>について")
         self.assertIn("Previous paragraph: お知らせ", Engine.refs[0])
@@ -608,9 +612,704 @@ class BrFallback(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             g = Path(d) / "g.tsv"
             g.write_text("ja\ten\n", encoding="utf-8")
-            text, checks = pipeline.translate(Drops(), Glossary(g), "ああ？<br>おちょくってんのか？", "story", "")
+            # (story lines no longer carry their Japanese breaks at all; other text keeps them)
+            text, checks = pipeline.translate(Drops(), Glossary(g), "ああ？<br>おちょくってんのか？", "sheet", "x")
         self.assertEqual(text, "Huh?\nAre you mocking me?")
         self.assertIn("<br> markers became line breaks", checks["warnings"])
+
+
+class NoLockDuringModelCalls(unittest.TestCase):
+    """Real bug (1.1.0, user's log): 'web page translation failed: database is locked'. Live and web
+    translation added the text to the dictionary, then waited for the model with that write still
+    open; the other one gave up after 30 s and its paragraph stayed Japanese."""
+
+    def _engine(self, tm_path, seen):
+        from tlsvc.languages import get
+
+        class Engine:
+            target, name, model = get("en"), "fake", "m"
+
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                other = TM(tm_path)                     # another part of the app writes meanwhile
+                other.con.execute("PRAGMA busy_timeout = 200")
+                other.add_source("別の画面の文字", "runtime", "other")
+                other.commit()
+                other.close()
+                seen.append(masked)
+                return "Translated"
+        return Engine()
+
+    def test_live_translation(self):
+        from tlsvc import live as live_mod
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "tm.sqlite"
+            TM(p).close()
+            seen, replies = [], []
+            old = live_mod.TM_PATH
+            live_mod.TM_PATH = p
+            try:
+                lt = live_mod.LiveTranslator(self._engine(p, seen), lambda s, t: replies.append((s, t)),
+                                             lambda *a: None, debounce=0.0)
+                lt.start()
+                lt.miss("新しい台詞です", "TMP_Text.set_text", "c1")
+                for _ in range(100):
+                    if replies:
+                        break
+                    __import__("time").sleep(0.05)
+                lt.stop()
+            finally:
+                live_mod.TM_PATH = old
+            self.assertEqual(replies, [("新しい台詞です", "Translated")])
+            self.assertEqual(lt.stats.get("errors", 0), 0)
+
+    def test_web_translation_and_plain_fallback(self):
+        from tlsvc import webview
+        from tlsvc.languages import get
+
+        class MarkerBreaker:                         # loses markers, translates plain text fine
+            target, name, model = get("en"), "fake", "m"
+
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                return "Plain words" + ("" if "⟦" not in masked else " ⟦0⟧")
+
+        class Page:
+            closed, applied = False, []
+
+            def apply(self, item_id, translation, plain=False):
+                Page.applied.append((item_id, translation, plain))
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "tm.sqlite"
+            TM(p).close()
+            old = webview.TM_PATH
+            webview.TM_PATH = p
+            try:
+                web = webview.WebTranslator(0, "en", MarkerBreaker(), None)
+                web._dictionary = {}
+                state = {"tm": None, "gl": Glossary(Path(d) / "none.tsv")}
+                web._translate(state, Page(), 7, "<x1>お知らせ</x1>の<x2>本文</x2>です", "https://x/a.html", "")
+                state["tm"].close()
+            finally:
+                webview.TM_PATH = old
+        self.assertEqual(Page.applied, [(7, "Plain words", True)])
+        self.assertEqual(webview.flatten("<x1>お知らせ</x1>の<x2/>本文"), "お知らせの 本文")
+
+    def test_dates_are_translated_once(self):
+        from tlsvc import webview
+        from tlsvc.languages import get
+
+        class Engine:
+            target, name, model = get("en"), "fake", "m"
+            calls = []
+
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                Engine.calls.append(source)
+                return "Until " + masked.replace("まで", "")
+
+        class Page:
+            closed, applied = False, []
+
+            def apply(self, item_id, translation, plain=False):
+                Page.applied.append((item_id, translation))
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "tm.sqlite"
+            TM(p).close()
+            old = webview.TM_PATH
+            webview.TM_PATH = p
+            try:
+                web = webview.WebTranslator(0, "en", Engine(), None)
+                web._dictionary = {}
+                state = {"tm": None, "gl": Glossary(Path(d) / "none.tsv")}
+                web._translate(state, Page(), 1, "2026/12/31 10:59まで", "u", "")
+                web.request(Page(), {"url": "u", "items": [{"id": 2, "text": "2027/01/01 03:59まで"}]})
+                state["tm"].close()
+            finally:
+                webview.TM_PATH = old
+        self.assertEqual(len(Engine.calls), 1)                                  # one model call for all dates
+        self.assertEqual(Page.applied, [(1, "Until 2026/12/31 10:59"), (2, "Until 2027/01/01 03:59")])
+
+
+class LiveOrder(unittest.TestCase):
+    def test_on_screen_first_and_nothing_starves(self):
+        import time
+        from collections import OrderedDict
+        from tlsvc.live import AGING, LiveTranslator
+        lt = LiveTranslator(None, lambda *a: None, lambda *a: None, debounce=0.0)
+        now = time.monotonic()
+        pending = OrderedDict()
+        pending["old line"] = {"comp": "a", "t": now - 1, "template": None, "text": "old line"}
+        pending["replaced"] = {"comp": "b", "t": now - 1, "template": None, "text": "replaced"}
+        pending["new line"] = {"comp": "c", "t": now - 0.5, "template": None, "text": "new line"}
+        latest = {"a": "old line", "b": "newer text of b", "c": "new line"}
+        self.assertEqual(lt._next(pending, latest)["text"], "new line")      # on screen, newest
+        self.assertEqual(lt._next(pending, latest)["text"], "old line")      # still on screen
+        self.assertEqual(lt._next(pending, latest)["text"], "replaced")      # replaced: after the screen
+        pending["waited"] = {"comp": "d", "t": now - AGING - 1, "template": None, "text": "waited"}
+        pending["fresh"] = {"comp": "e", "t": now, "template": None, "text": "fresh"}
+        latest.update(d="waited", e="fresh")
+        self.assertEqual(lt._next(pending, latest)["text"], "waited")        # waited too long: next
+
+
+class GlossaryExact(unittest.TestCase):
+    def test_whole_text_terms_and_labels(self):
+        from tlsvc import pipeline
+        from tlsvc.languages import get
+        from tlsvc.paths import DEFAULTS
+        g = Glossary(DEFAULTS / "glossary.tsv")
+        self.assertEqual(g.exact("輝立天翔学院"), "Kiritsu Tensho Academy")     # was "Kira-Ryu Academy"
+        self.assertEqual(g.exact("物防"), "P.DEF")
+        self.assertEqual(g.exact("物防", "pt-BR"), "DEF F.")
+        self.assertEqual(g.exact("忍気"), "Energy")                             # the label wins for a whole text
+        self.assertEqual(g.exact("紅姫", "pt-BR"), "Benihime")                   # names: same in Latin script
+        self.assertIsNone(g.exact("紅姫", "ru"))
+        self.assertNotIn("物防", [t.ja for t in g.matches("物防を20%ダウン")])   # labels stay out of sentences
+        self.assertIn("忍気", [t.ja for t in g.matches("忍気を回復する")])
+
+        class Never:
+            target, name, model = get("en"), "fake", "m"
+
+            def translate_masked(self, *a, **k):
+                raise AssertionError("a glossary term must not reach the model")
+
+        self.assertEqual(pipeline.translate(Never(), g, "物攻", "ui", "")[0], "P.ATK")
+        # the gacha screen's dates and countdowns (the model had made "18:Up to 52" and "More62Hours 58Min")
+        pairs, pt = g.exact_pairs("en"), g.exact_pairs("pt-BR")
+        self.assertEqual(pairs["{0}/{1}/{2} {3}:{4}まで"], "Until {0}/{1}/{2} {3}:{4}")
+        self.assertEqual((pairs["あと"], pairs["{0}時間{1}分"]), ("Left:", "{0}h {1}m"))
+        self.assertEqual(pt["{0}日{1}回限定！"], "Limite: {1}x a cada {0} dia!")
+        self.assertEqual(pairs["交換<space=0.15em>pt"], "Exch. pt")
+
+    def test_furigana_and_story_line_breaks_are_not_sent_to_the_model(self):
+        # real line: the model kept 妖魔 and spelled its reading out over the English ("If a 妖魔 youma appears")
+        from tlsvc import pipeline
+        from tlsvc.languages import get
+
+        class Echo:
+            target, name, model = get("en"), "fake", "m"
+            seen = []
+
+            def translate_masked(self, masked, *a, **k):
+                Echo.seen.append(masked)
+                return "If a youma appears, the damage will be immense." if "⟦" not in masked else masked
+
+        g = Glossary(Path(tempfile.gettempdir()) / "no-such-glossary.tsv")
+        src = ("<line-height=100%>妖魔<space=-2em><voffset=1em><size=40%><mspace=1.67em>ようま</mspace></size></voffset>"
+               "が出現してしまうと<br>周囲への被害は甚大になります。")
+        text, _ = pipeline.translate(Echo(), g, src, "story", "")
+        self.assertEqual(text, "If a youma appears, the damage will be immense.")
+        self.assertEqual(Echo.seen, ["妖魔が出現してしまうと周囲への被害は甚大になります。"])   # one sentence, no markup
+        Echo.seen.clear()
+        pipeline.translate(Echo(), g, "一行目<br>二行目", "ui", "")
+        self.assertIn("⟦0⟧", Echo.seen[0])                                      # elsewhere a <br> stays a marker
+
+    def test_named_placeholder_is_kept(self):
+        masked, tokens = protect("{player}さん、<br>お疲れ様でした。")
+        self.assertEqual(tokens, ["{player}", "<br>"])
+        out, errors, _ = restore("{player}さん、<br>お疲れ様でした。", "Good work, ⟦0⟧.⟦1⟧", tokens)
+        self.assertEqual((out, errors), ("Good work, {player}.<br>", []))
+        self.assertIn("token 0", restore("x", "Good work.⟦1⟧", tokens)[1][0])     # dropping the name fails
+
+
+class DictionaryOrder(unittest.TestCase):
+    def test_what_wins(self):
+        from tlsvc import dictionary, packs
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tm = TM(d / "tm.sqlite")
+            for ja, en in (("閉じる", "Shut (model)"), ("物防", "Physical Defense (model)"), ("開く", "Open (model)")):
+                tm.set_translation(tm.add_source(ja, "runtime", "x"), en, "provisional", "fake")
+            tm.close()
+            (d / "g.tsv").write_text("ja\ten\tkind\n物防\tP.DEF\tlabel\n", encoding="utf-8")
+            old = dictionary.TM_PATH, dictionary.GLOSSARY, packs.READY, packs.TRANSLATIONS
+            dictionary.TM_PATH, dictionary.GLOSSARY = d / "tm.sqlite", d / "g.tsv"
+            packs.READY, packs.TRANSLATIONS = d / "ready", d / "own"
+            try:
+                packs.write(d / "ready" / "full-en.txt", "en", [("閉じる", "Close (ready-made)"), ("物防", "PDEF (ready-made)")])
+                packs.write(d / "own" / "mine-en.txt", "en", [("開く", "Open (mine)")])
+                t = dictionary.table("en")
+            finally:
+                dictionary.TM_PATH, dictionary.GLOSSARY, packs.READY, packs.TRANSLATIONS = old
+        self.assertEqual((t["閉じる"], t["物防"], t["開く"]), ("Close (ready-made)", "P.DEF", "Open (mine)"))
+
+    def test_picture_translations_left_out_for_pictures(self):
+        from tlsvc import dictionary, packs
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tm = TM(d / "tm.sqlite")
+            tm.set_translation(tm.add_source("氷着ガチや", "image", "ocr"), "Ice Girl Strong", "provisional", "fake")
+            tm.set_translation(tm.add_source("ガチャ", "image", "ocr"), "Gacha", "provisional", "fake")
+            tm.add_source("ガチャ", "runtime", "x")                       # also seen as game text
+            tm.close()
+            old = dictionary.TM_PATH, dictionary.GLOSSARY, packs.READY, packs.TRANSLATIONS
+            dictionary.TM_PATH, dictionary.GLOSSARY = d / "tm.sqlite", d / "none.tsv"
+            packs.READY, packs.TRANSLATIONS = d / "ready", d / "own"
+            try:
+                full, pictures = dictionary.table("en"), dictionary.table("en", skip_pictures=True)
+            finally:
+                dictionary.TM_PATH, dictionary.GLOSSARY, packs.READY, packs.TRANSLATIONS = old
+        self.assertIn("氷着ガチや", full)
+        self.assertEqual(pictures, {"ガチャ": "Gacha"})                    # a misread never matches its old nonsense
+
+
+class OcrText(unittest.TestCase):
+    HOOK = "ID または トークン を正しく設定できないため、\nDMM GAME PLAYER からゲームを再起動してください。"
+
+    def test_hook_text_is_never_ocr_text(self):
+        from tlsvc.ocr.text import OwnedText
+        owned = OwnedText()
+        owned.add(self.HOOK)
+        owned.add("ゲームを終了します")
+        owned.add("<x1>現在発生している不具合について</x1>")                 # a news paragraph (markers)
+        # the exact OCR output of a real screenshot (it misread "ID" as "I")
+        for line in ("Iまたはトークンを正しく設定できないため、", "DMMGAMEPLAYERからゲームを再起動してください。",
+                     "ゲームを終了します", "現在発生している不具合について"):
+            self.assertTrue(owned.owns(line), line)
+        for line in ("期間限定イベント開催中！", "新キャラクター登場", "ガチャ確率", "忍商店"):
+            self.assertFalse(owned.owns(line), line)
+
+    def test_paragraphs_and_known_text_never_reaches_the_engine(self):
+        from tlsvc.ocr.session import OcrSession
+        from tlsvc.ocr.text import blocks, lines_from_ocr, normalize
+        res = [{"bbox": [100, 100, 700, 130], "text": "本日より新しいイベントが始まりました。詳しくは", "chars": []},
+               {"bbox": [100, 136, 520, 166], "text": "お知らせをご確認ください。", "chars": []},
+               {"bbox": [900, 600, 1000, 630], "text": "OK", "chars": []},
+               {"bbox": [100, 500, 300, 530], "text": "忍商店", "chars": []}]
+        found = blocks(lines_from_ocr(res))
+        self.assertEqual([b.text for b in found], ["本日より新しいイベントが始まりました。詳しくはお知らせをご確認ください。", "忍商店"])
+        from tlsvc.ocr.match import Known
+        s = OcrSession(1, "en", provider=object())
+        s._known = Known({normalize("忍商店"): "Ninja Shop"})
+        s._take(found)
+        self.assertEqual(s._cache, {"忍商店": "Ninja Shop"})                     # from the dictionary
+        self.assertEqual(list(s._pending), [found[0].key])                     # only the unknown one
+
+    def test_misreads_match_known_text_and_nonsense_is_dropped(self):
+        # real readings from the 1.2.0 test (role icons read as characters, a misread kanji)
+        from tlsvc.ocr.match import Known
+        from tlsvc.ocr.text import normalize
+        k = Known({normalize(ja): en for ja, en in (("攻撃", "Attack"), ("妨害", "Disrupt"), ("防御", "Defense"),
+                                                    ("消費", "Cost"), ("忍務", "Mission"), ("任務", "Task"),
+                                                    ("水着ガチャ", "Swimsuit Gacha"))})
+        self.assertEqual(k.find(normalize("口攻撃"))[0], "Attack")
+        self.assertEqual(k.find(normalize("五(()妨害"))[0], "Disrupt")
+        self.assertEqual(k.find(normalize("3口防御"))[0], "Defense")
+        self.assertEqual(k.find(normalize("の消費20"))[0], "Cost 20")
+        self.assertIsNone(k.find(normalize("氷着ガチや"))[0])     # two wrong of five: a logo, left alone
+        self.assertIsNone(k.find(normalize("超務"))[0])     # one wrong of two: 忍務 or 任務? don't guess
+        self.assertIsNone(k.find(normalize("お得な育成アイテムのセット"))[0])
+        # two wrong of six is as often another word: the tutorial banner's 引き直し可能 showed "Reroll Confirm"
+        self.assertIsNone(Known({normalize("引き直し確認"): "Reroll Confirm"}).find(normalize("引き直し可能"))[0])
+        long = Known({normalize("パスレベル報酬一覧"): "Pass Level Rewards"})          # eight or more: two may be wrong
+        self.assertEqual(long.find(normalize("パスレベル報洲一賢"))[0], "Pass Level Rewards")
+
+    def test_glossary_term_wins_a_tie_and_old_picture_readings_are_not_reused(self):
+        # real readings (1.2.0 test): 妨書 for the Disrupt role (妨害) showed "Block", an old misread
+        from tlsvc.languages import get
+        from tlsvc.ocr.match import Known
+        from tlsvc.ocr.session import OcrSession
+        from tlsvc.ocr.text import Block, normalize
+        table = {"妨害": "Disrupt", "文書": "Document", "遺書": "Will"}
+        self.assertIsNone(Known(table).find("妨書")[0])                         # three equally close: no guess
+        self.assertEqual(Known(table, {"妨害"}).find("妨書")[0], "Disrupt")     # the game's term wins
+
+        class Engine:
+            target, name, model = get("en"), "fake", "m"
+            calls = []
+
+            def translate_masked(self, masked, *a, **k):
+                Engine.calls.append(masked)
+                return "Fresh translation"
+
+        with tempfile.TemporaryDirectory() as d:
+            tm = TM(Path(d) / "tm.sqlite")
+            tm.set_translation(tm.add_source("確定ガチャ", "image", "ocr"), "Guaranteed Natch", "provisional", "fake")
+            s = OcrSession(1, "en", provider=Engine())
+            text = s._translate(tm, Glossary(Path(d) / "none.tsv"), Block([], "確定ガチャ", normalize("確定ガチャ"),
+                                                                           0, 0, 10, 10, 10))
+            tm.close()
+        self.assertEqual((text, len(Engine.calls)), ("Fresh translation", 1))
+
+    def test_character_screen_labels_are_left_alone(self):
+        # the player's call after testing: boxes over role/skill labels, names and badges only clutter
+        from tlsvc.ocr.match import Known
+        from tlsvc.ocr.session import OcrSession
+        from tlsvc.ocr.text import Block, normalize
+        s = OcrSession(1, "en", provider=object())
+        s._known = Known({normalize(ja): en for ja, en in (("攻撃", "Attack"), ("回復", "Heal"), ("忍商店", "Ninja Shop"),
+                                                           ("回復アイテム", "Healing Items"), ("攻撃力アップ", "ATK Up"))})
+        s._skip |= {normalize("橙華")}                                         # names come from the glossary
+        found = [Block([], t, normalize(t), 10 + 100 * i, 10, 80, 20, 20) for i, t in
+                 enumerate(("口攻撃", "秘伝忍法書解放率100%", "橙華", "同復", "忍商店", "お得な育成アイテムのセット",
+                            "回復アイテム", "攻撃力アップ", "橙華ピックアップ召集中です"))]
+        s._take(found)
+        # texts that merely contain a skipped word are pictures like any other
+        self.assertEqual(s._cache, {"忍商店": "Ninja Shop", "回復アイテム": "Healing Items", "攻撃力アップ": "ATK Up"})
+        self.assertEqual(list(s._pending), [normalize("お得な育成アイテムのセット"), normalize("橙華ピックアップ召集中です")])
+
+    def test_banner_lettering_is_left_alone_sentences_are_translated(self):
+        # real readings of the gacha screen (1.2.0 test): the left banners and the logo got boxes
+        from tlsvc.ocr.match import Known
+        from tlsvc.ocr.session import OcrSession
+        from tlsvc.ocr.text import Block, normalize
+        s = OcrSession(1, "en", provider=object())
+        s._known = Known({normalize("ガチャ"): "Gacha"})
+        texts = ("リリース記念!", "時間限定!\n確定ガチヤ", "氷着ガチン", "正式サービス", "ガチャ",
+                 "10連でSR以上1枚確定!", "水着姿のシノビたちが全員参戦!")
+        s._take([Block([], t, normalize(t), 10, 10 + 40 * i, 300, 30, 30) for i, t in enumerate(texts)])
+        self.assertEqual(s._cache, {"ガチャ": "Gacha"})                         # a known image button
+        self.assertEqual(list(s._pending), [normalize(t) for t in texts[-2:]])   # only the sentences
+        self.assertTrue({normalize(t) for t in texts[:4]} <= s._failed)
+
+    def test_guesses_on_logos_and_short_uncertain_readings_show_nothing(self):
+        # real readings: the tutorial banner's logo read as ガチャン ("Gacha" via the known ガチャ inside it),
+        # an uncertain 内聖 on a character screen shown as "Details" (one character from 内容)
+        import numpy as np
+        from tlsvc.ocr.match import Known
+        from tlsvc.ocr.session import OcrSession, over_game
+        from tlsvc.ocr.text import Block, normalize
+        s = OcrSession(1, "en", provider=object())
+        s._known = Known({normalize(ja): en for ja, en in (("ガチャ", "Gacha"), ("忍務", "Mission"), ("内容", "Details"))})
+        frame = np.zeros((1080, 1920, 4), np.uint8)
+        logo = Block([], "ガチャン", normalize("ガチャン"), 110, 256, 172, 48, 48)
+        button = Block([], "忍務", normalize("忍務"), 1611, 767, 209, 87, 87, reliable=False)   # big, read exactly
+        nav = Block([], "ガチャ", normalize("ガチャ"), 1587, 961, 106, 32, 32)
+        unsure = Block([], "内聖、", normalize("内聖、"), 1550, 464, 50, 19, 19, reliable=False)
+        s._take([logo, button, nav, unsure], frame)
+        self.assertEqual(s._cache, {"忍務": "Mission", "ガチャ": "Gacha"})
+        # the game's browser over the picture pauses reading; one left off-screen doesn't
+        self.assertTrue(over_game([(500, 300, 1200, 700)], (200, 100, 1920, 1080)))
+        self.assertFalse(over_game([(-3000, 0, 1200, 700)], (200, 100, 1920, 1080)))
+
+    def test_translation_stays_up_exactly_while_its_letters_are_there(self):
+        # the gacha banner text sits on a see-through box over an animation: its box came and went
+        import numpy as np
+        from tlsvc.ocr.session import OcrSession, strokes
+        from tlsvc.ocr.text import Block, normalize
+
+        def letters(seed):
+            r = np.random.default_rng(seed)
+            return [(int(r.integers(0, 380)), int(r.integers(0, 30)), int(r.integers(2, 4)), int(r.integers(6, 14)))
+                    for _ in range(60)]
+
+        def frame(bg, marks, wave=0):
+            f = np.zeros((200, 600, 4), np.uint8)
+            f[:, :, :3] = bg
+            if wave:                                              # a soft moving pattern behind
+                yy, xx = np.mgrid[0:200, 0:600]
+                f[:, :, :3] = np.clip(f[:, :, :3] + (wave * np.sin(xx / 29.0 + yy / 41.0))[..., None], 0, 255)
+            for x, y, w, h in marks:                              # white strokes at (100, 80)
+                f[80 + y:80 + y + h, 100 + x:100 + x + w, :3] = 255
+            return f
+
+        text = "10連でSR以上1枚確定!"
+        first = frame((150, 130, 40), letters(1))
+        b = Block([], text, normalize(text), 100, 80, 400, 45, 30)
+        b.strokes = strokes(first, b)
+        s = OcrSession(1, "en", provider=object())
+        s._take([b], first)
+        s._cache[b.key] = "Guaranteed SR+ in 10 pulls!"
+        animated = frame((60, 200, 220), letters(1), wave=25)
+        s._hide_changed(animated)
+        self.assertEqual([lb[5] for lb in s.labels()], ["Guaranteed SR+ in 10 pulls!"])   # stays up
+        s._take([], animated)                                     # a read that missed it: still up
+        self.assertEqual(len(s.labels()), 1)
+        misread = Block([], "10連でSR以上1枚確走!", normalize("10連でSR以上1枚確走!"), 102, 81, 396, 44, 30)
+        s._take([misread], animated)                              # the same letters read differently
+        self.assertEqual(s._scene, [b])
+        self.assertNotIn(misread.key, s._pending)
+        other = frame((60, 200, 220), letters(2), wave=25)        # other text of the same size, same place
+        s._hide_changed(other)
+        self.assertEqual(s.labels(), [])
+        s._take([], other)
+        self.assertEqual(s._scene, [])
+        s._take([], frame((150, 130, 40), []))                    # gone
+        self.assertEqual(s.labels(), [])
+
+    def test_nothing_is_read_inside_the_games_browser(self):
+        from tlsvc.ocr.session import outside
+        from tlsvc.ocr.text import Line
+        lines = [Line("お知らせ一覧", 300, 200, 200, 30), Line("ガチャ", 1500, 950, 120, 40)]
+        # the browser window on screen at (500, 300) size 1200x700; the game's client area starts at (200, 100)
+        kept = outside(lines, [(500, 300, 1200, 700)], (200, 100, 1920, 1080))
+        self.assertEqual([ln.text for ln in kept], ["ガチャ"])
+
+    def test_unreliable_reading_that_matches_nothing_shows_nothing(self):
+        from tlsvc.ocr.match import Known
+        from tlsvc.ocr.session import OcrSession
+        from tlsvc.ocr.text import blocks, lines_from_ocr
+        res = [{"bbox": [10, 10, 200, 40], "text": "大目い、閃く",
+                "chars": [{"char": c, "conf": v} for c, v in zip("大目い、閃く", (0.27, 0.5, 0.6, 0.9, 0.8, 0.7))]}]
+        found = blocks(lines_from_ocr(res))
+        self.assertFalse(found[0].reliable)
+        s = OcrSession(1, "en", provider=object())
+        s._known = Known({})
+        s._take(found)
+        self.assertEqual((s._pending, s._cache), ({}, {}))                      # not sent to the engine
+
+    def test_same_label_read_differently_keeps_its_translation(self):
+        from tlsvc.ocr.match import Known
+        from tlsvc.ocr.session import OcrSession
+        from tlsvc.ocr.text import Block, normalize
+        s = OcrSession(1, "en", provider=object())
+        s._known = Known({})
+        first = Block([], "お得な育成アイテムのセット", normalize("お得な育成アイテムのセット"), 100, 100, 300, 30, 30)
+        s._take([first])
+        s._cache[first.key] = "A great set of training items"
+        again = Block([], "お得な育成アイテのセット", normalize("お得な育成アイテのセット"), 102, 101, 296, 30, 30)
+        s._take([again])
+        self.assertEqual(s._cache[again.key], "A great set of training items")
+
+    def test_short_labels_and_released_text(self):
+        from tlsvc.ocr.text import OwnedText
+        owned = OwnedText()
+        owned.add("ガチャ「72時間限定！水着SSR確定ガチャ」開催！")              # a news title, untranslated
+        self.assertFalse(owned.owns("ガチャ"))           # the Gacha button is a picture, not that title
+        owned.add("お知らせ")
+        self.assertTrue(owned.owns("お知らせ"))
+        owned.discard("お知らせ")                         # translated: English on screen now
+        self.assertFalse(owned.owns("お知らせ"))
+
+    def test_box_colour_follows_the_button(self):
+        import numpy as np
+        from tlsvc.ocr.session import background
+        from tlsvc.ocr.text import Block
+        frame = np.zeros((100, 200, 4), np.uint8)
+        frame[:, :] = (240, 245, 250, 255)                                     # a light label (BGRA)
+        frame[40:60, 50:150] = (20, 20, 20, 255)                               # its text
+        b = Block([], "x", "x", 50, 40, 100, 20, 20)
+        self.assertEqual(background(frame, b), (250, 245, 240))
+        frame[:, :] = np.random.default_rng(1).integers(0, 255, (100, 200, 4), dtype=np.uint8)
+        self.assertIsNone(background(frame, b))                                # busy picture: dark box
+
+
+class ParallelDownload(unittest.TestCase):
+    """Real problem (1.2.0 test, Cloudflare WARP): one download stream fell to 0.2 MB/s; four parallel
+    streams got 40 MB/s. Models download in parallel pieces, resumable piece by piece."""
+
+    def _serve(self, data, ranges=True, delay=0.0):
+        import http.server
+        import threading
+        import time
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                time.sleep(delay)                     # a slow server, so a pause lands mid-download
+                rng = self.headers.get("Range")
+                if rng and ranges:
+                    a, b = rng.split("=")[1].split("-")
+                    a, b = int(a), (int(b) if b else len(data) - 1)
+                    body = data[a:b + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {a}-{b}/{len(data)}")
+                else:
+                    body = data
+                    self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}/"
+
+    def _model(self, base, data, folder):
+        import hashlib
+        from tlsvc import models
+
+        class Local(models.Model):
+            url = property(lambda self: base + self.file)
+
+        old = models.MODELS, models.PIECE, models.STREAMS
+        models.MODELS, models.PIECE, models.STREAMS = folder, 256 << 10, 3
+        self.addCleanup(lambda: setattr(models, "MODELS", old[0]) or setattr(models, "PIECE", old[1])
+                        or setattr(models, "STREAMS", old[2]))
+        return Local("t", "Test", "", "r", "v", "m.gguf", len(data), hashlib.sha256(data).hexdigest(), "chat", "t")
+
+    def test_parallel_resume_and_fallback(self):
+        import os
+        import threading
+        from tlsvc import models
+        data = os.urandom(5 * 1024 * 1024 + 12345)
+        with tempfile.TemporaryDirectory() as d:
+            m = self._model(self._serve(data, delay=0.1), data, Path(d))
+            # pause after ~1 MB, then resume: only the missing pieces are fetched
+            cancel = threading.Event()
+            with self.assertRaises(models.Cancelled):
+                models.download(m, lambda what, done, total: what == "downloading" and done > (1 << 20)
+                                and cancel.set(), cancel)
+            state = m.path.with_name(m.path.name + ".part.json")
+            self.assertTrue(state.exists())
+            models.download(m)
+            self.assertEqual((m.path.read_bytes() == data, models.status(m), state.exists()), (True, "installed", False))
+            # a partial file from the old one-stream download is continued, not restarted
+            models.delete(m)
+            m.path.with_name(m.path.name + ".part").write_bytes(data[:700_000])
+            models.download(m)
+            self.assertEqual(m.path.read_bytes(), data)
+
+    def test_crawling_stream_reconnects_and_continues(self):
+        import http.server
+        import os
+        import threading
+        import time
+        from tlsvc import models
+        data = os.urandom(1 << 20)
+        starts = []
+
+        class Throttling(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                a, b = self.headers["Range"].split("=")[1].split("-")
+                a, b = int(a), int(b)
+                starts.append(a)
+                body = data[a:b + 1]
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {a}-{b}/{len(data)}")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    if len(starts) == 1:              # the first connection crawls after a fast start
+                        self.wfile.write(body[:64 << 10])
+                        for k in range(64 << 10, len(body), 4 << 10):
+                            time.sleep(0.05)
+                            self.wfile.write(body[k:k + (4 << 10)])
+                    else:
+                        self.wfile.write(body)
+                except ConnectionError:               # the client gave up on the crawling stream
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Throttling)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with tempfile.TemporaryDirectory() as d:
+            m = self._model(f"http://127.0.0.1:{server.server_address[1]}/", data, Path(d))
+            old = models.PIECE, models.STREAMS, models.SLOW_WINDOW, models.CHUNK, models.SLOW_MIN_LEFT
+            models.PIECE, models.STREAMS, models.SLOW_WINDOW, models.CHUNK, models.SLOW_MIN_LEFT = \
+                1 << 20, 1, 0.3, 4 << 10, 64 << 10
+            try:
+                t0 = time.monotonic()
+                models.download(m)
+            finally:
+                models.PIECE, models.STREAMS, models.SLOW_WINDOW, models.CHUNK, models.SLOW_MIN_LEFT = old
+            self.assertEqual(m.path.read_bytes(), data)
+        self.assertGreaterEqual(len(starts), 2)
+        self.assertGreater(starts[1], 0)                 # continued from where it got to, not from 0
+        self.assertLess(time.monotonic() - t0, 5)         # instead of ~12 s at the crawling speed
+
+    def test_server_without_ranges(self):
+        import os
+        from tlsvc import models
+        data = os.urandom(600_000)
+        with tempfile.TemporaryDirectory() as d:
+            m = self._model(self._serve(data, ranges=False), data, Path(d))
+            models.download(m)
+            self.assertEqual((m.path.read_bytes() == data, models.status(m)), (True, "installed"))
+
+
+class WindowShape(unittest.TestCase):
+    def test_keeps_aspect_and_follows_the_dragged_side(self):
+        from tlsvc.window import fitted
+        self.assertEqual(fitted((1600, 700), (1280, 720), 16 / 9), (1600, 900))    # width dragged
+        self.assertEqual(fitted((1300, 1000), (1280, 720), 16 / 9), (1778, 1000))  # height dragged
+        self.assertEqual(fitted((300, 200), (1280, 720), 16 / 9), (640, 360))      # never tiny
+
+
+class BrWithOtherMarkup(unittest.TestCase):
+    def test_skill_description_retried_with_line_breaks(self):
+        # real failure (1.2.0 test): "token 3 '<br>' appears 0x" on a skill description
+        from tlsvc import pipeline
+        from tlsvc.languages import get
+
+        class LosesBr:
+            target, name, model = get("en"), "fake", "m"
+
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                m = re.findall(r"⟦\d+⟧", masked)
+                if "\n" in masked:                    # retried with a line break: 6 markers, kept
+                    return f"Deals {m[0]}{m[1]}%{m[2]} damage\nRaises own N.ATK by {m[3]}{m[4]}%{m[5]}"
+                # 7 markers, the 4th is the <br>: dropped, as the model did
+                return f"Deals {m[0]}{m[1]}%{m[2]} damage, raises own N.ATK by {m[4]}{m[5]}%{m[6]}"
+
+        import re
+        src = '敵単体に<style="OR_01">{0}%</style>ダメージ<br>自身の術攻を<style="OR_01">{1}%</style>アップ'
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d) / "g.tsv"
+            g.write_text("ja\ten\n", encoding="utf-8")
+            text, checks = pipeline.translate(LosesBr(), Glossary(g), src, "runtime", "")
+        self.assertEqual(text, 'Deals <style="OR_01">{0}%</style> damage\nRaises own N.ATK by <style="OR_01">{1}%</style>')
+        self.assertIn("<br> markers became line breaks", checks["warnings"])
+
+
+class FormattingLastResort(unittest.TestCase):
+    """Real failure (1.2.0 test): the data-download dialog stayed Japanese ("tags '<size=28>'...'</size>'
+    now wrap no text"), and text in pictures left it alone because the hook owned it."""
+    SRC = ('ゲームを遊ぶために必要なデータを\nダウンロードします。\n\n<style="RD_01">ダウンロードサイズ　{0}MB</style>\n\n'
+           '<size=28>通信環境の良いところで通信を行ってください。\nWi-Fiへの接続をおすすめします。</size>')
+
+    def test_translated_without_its_styling(self):
+        from tlsvc import pipeline
+        from tlsvc.languages import get
+
+        class BreaksStyling:                          # every marker crammed at the end, except the placeholder
+            target, name, model = get("en"), "fake", "m"
+
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                marks = re.findall(r"⟦\d+⟧", masked)
+                if len(marks) == 1:
+                    return f"Downloading data needed to play.\n\nDownload size {marks[0]} MB\n\nUse a good connection."
+                return "Downloading data needed to play.\n\nDownload size MB " + "".join(marks)
+
+        import re
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d) / "g.tsv"
+            g.write_text("ja\ten\n", encoding="utf-8")
+            text, checks = pipeline.translate(BreaksStyling(), Glossary(g), self.SRC, "runtime", "")
+        self.assertEqual(text, "Downloading data needed to play.\n\nDownload size {0} MB\n\nUse a good connection.")
+        self.assertIn("formatting dropped: the model couldn't keep it", checks["warnings"])
+
+    def test_a_line_the_engine_gives_up_on_is_released(self):
+        from tlsvc import live as live_mod
+        from tlsvc.languages import get
+
+        class Fails:
+            target, name, model = get("en"), "fake", "m"
+
+            def translate_masked(self, *a, **k):
+                return "nonsense without the placeholder"
+
+        released = []
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "tm.sqlite"
+            TM(p).close()
+            old = live_mod.TM_PATH
+            live_mod.TM_PATH = p
+            try:
+                lt = live_mod.LiveTranslator(Fails(), lambda *a: None, lambda *a: None, debounce=0.0,
+                                             gave_up=released.append)
+                lt.start()
+                lt.miss("残り{0}回です", "TMP_Text.set_text", "c")
+                for _ in range(100):
+                    if released:
+                        break
+                    __import__("time").sleep(0.05)
+                lt.stop()
+            finally:
+                live_mod.TM_PATH = old
+        self.assertEqual(released, ["残り{0}回です"])
 
 
 class WholeTextMarkup(unittest.TestCase):
@@ -665,6 +1364,31 @@ class GlossaryNames(unittest.TestCase):
             g = Glossary(p)
             self.assertEqual([t.en for t in g.matches("響、胡桃と組め。")], ["Komomo", "Hibiki"])
             self.assertEqual(g.matches("それは影響が大きい。"), [])
+
+
+class GlossaryLanguages(unittest.TestCase):
+    def test_language_columns_in_prompt_and_check(self):
+        from tlsvc import prompts
+        from tlsvc.languages import get
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "g.tsv"
+            p.write_text("ja\ten\tkind\tnote\tsource\tpt-BR\n忍魂\tShinobi Soul\tcurrency\t\t\tAlma Shinobi\n"
+                         "紅姫\tBenihime\tname\t\t\t\n", encoding="utf-8")
+            terms = Glossary(p).matches("紅姫が忍魂を使う")
+        self.assertEqual({t.ja: t.form("pt-BR") for t in terms}, {"忍魂": "Alma Shinobi", "紅姫": None})
+        msg = prompts.user_message("紅姫が忍魂を使う", "story", "", terms, get("pt-BR"))
+        self.assertIn("Glossary (use exactly): 忍魂 = Alma Shinobi", msg)
+        self.assertIn("otherwise keep the name): 紅姫 = Benihime", msg)          # names: the English form
+        self.assertEqual(Glossary.check("Benihime usa a Alma Shinobi", terms, "pt-BR"), [])
+        self.assertTrue(Glossary.check("Benihime usa a Shinobi Soul", terms, "pt-BR"))
+        self.assertIn("忍魂 = Shinobi Soul", prompts.user_message("x", "story", "", terms, get("en")))
+
+    def test_shipped_glossary_has_portuguese(self):
+        from tlsvc.paths import DEFAULTS
+        g = Glossary(DEFAULTS / "glossary.tsv")
+        forms = {t.ja: t.form("pt-BR") for t in g.terms}
+        self.assertEqual((forms["忍務"], forms["忍魂"], forms["紅姫"]), ("Missão", "Alma Shinobi", None))
+        self.assertEqual(g.matches("シノネクパスを購入")[0].en, "Shinonex Pass")    # the longer term wins
 
 
 class ShippedFiles(unittest.TestCase):

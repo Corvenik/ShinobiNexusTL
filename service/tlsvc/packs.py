@@ -98,11 +98,13 @@ def packs(lang=None):
     return _scan(READY, lang, True) + _scan(TRANSLATIONS, lang, False)
 
 
-def merged(lang) -> dict:
-    """Entries of every file for this language; a later file wins over an earlier one."""
+def merged(lang, ready_made=None) -> dict:
+    """Entries of every file for this language; a later file wins over an earlier one.
+    ready_made=True/False: only the downloaded ready-made files, or only the user's own."""
     table = {}
     for pack in packs(lang):
-        table.update(pack.entries)
+        if ready_made is None or pack.ready_made == ready_made:
+            table.update(pack.entries)
     return table
 
 
