@@ -1001,8 +1001,6 @@ class Window(QMainWindow):
             self.set_busy(True)
             if self.tray is not None:
                 self.hide()
-                self.tray.showMessage(APP, "Starting the game. The translator keeps running here until the game closes.",
-                                      QSystemTrayIcon.MessageIcon.Information, 5000)
 
     def stop(self):
         self.ctl.stop()
@@ -1062,8 +1060,6 @@ class Window(QMainWindow):
         if self.ctl.busy() and self.tray is not None:
             event.ignore()
             self.hide()
-            self.tray.showMessage(APP, "Still translating. The translator closes when the game closes.",
-                                  QSystemTrayIcon.MessageIcon.Information, 4000)
             return
         if self.ctl.busy():
             self.quit_app()

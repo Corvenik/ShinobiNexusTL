@@ -30,7 +30,7 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 
 | Engine | Cost | Notes |
 |---|---|---|
-| Local model | Free | Runs on your GPU (Vulkan); works offline. Models are 0.6–5 GB, downloaded once and checked against a published SHA-256 |
+| Local model | Free | Runs on your GPU (NVIDIA, AMD or Intel, via Vulkan), or on the CPU if no GPU works; works offline. Models are 0.6–5 GB, downloaded once and checked against a published SHA-256 |
 | Claude, OpenAI, Gemini, DeepSeek | Billed per request to your account | API key, stored in Windows Credential Manager |
 | ChatGPT plan | Your plan's limits | Sign in with ChatGPT in the browser |
 | Ollama | Free | This PC or another computer |

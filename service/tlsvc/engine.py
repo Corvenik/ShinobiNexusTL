@@ -115,20 +115,44 @@ class Engine:
         return m
 
     def _local(self):
-        from .llama import Server, ensure_runtime
-        from .providers import for_style
+        """Start the model on the GPU (NVIDIA, AMD or Intel through Vulkan; layers fitted to the free
+        VRAM), and fall back to the CPU when no GPU can run it."""
+        from .llama import list_devices, ensure_runtime
         m = self._model()
         ensure_runtime(self.progress)
-        self.emit("status", f"Starting {m.name}...")
-        self.server = Server(m, self.s.get("gpu_layers", 99), self.s.get("ctx", 8192))
+        devices = list_devices()
+        if devices:
+            self.emit("log", "GPU: " + "; ".join(f"{name} ({total / 1024:.0f} GB, {free / 1024:.1f} GB free)"
+                                                 for _, name, total, free in devices))
+        else:
+            self.emit("log", "No GPU usable through Vulkan was found: the model runs on the CPU (slower). "
+                             "Updating the graphics driver usually fixes this.")
+        attempts = ["gpu", "cpu"] if devices else ["cpu"]
+        for i, where in enumerate(attempts):
+            try:
+                return self._start_local(m, cpu_only=(where == "cpu"))
+            except InterruptedError:   # the user cancelled: no fallback
+                self.stop()
+                raise
+            except (RuntimeError, TimeoutError, OSError) as e:
+                self.stop()
+                if i == len(attempts) - 1:
+                    raise
+                first = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+                self.emit("log", f"The GPU couldn't run {m.name} ({first[:200]}); trying the CPU (slower)")
+
+    def _start_local(self, m, cpu_only):
+        from .llama import Server
+        from .providers import for_style
+        self.emit("status", f"Starting {m.name}" + (" on the CPU..." if cpu_only else "..."))
+        self.server = Server(m, self.s.get("gpu_layers", "auto"), self.s.get("ctx", 8192), cpu_only=cpu_only)
         self.server.start()
         self.server.wait_ready(cancel=self.cancel)
         prov = for_style(m.style, self.server.base_url, target_code=self.target.code)
         text, checks = pipeline.translate(prov, Glossary(GLOSSARY), "閉じる", "sheet", "selftest")
         if not text or _KANA.search(text):
-            self.stop()
             raise RuntimeError(f"{m.name} failed its self-test ({'; '.join(checks.get('errors', [])) or 'no usable answer'})")
-        self.emit("log", f"{m.name} ready (self-test: 閉じる → {text})")
+        self.emit("log", f"{m.name} ready on the {'CPU' if cpu_only else 'GPU'} (self-test: 閉じる → {text})")
         return prov
 
     # ---------- cloud ----------

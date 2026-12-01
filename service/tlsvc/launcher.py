@@ -36,7 +36,7 @@ DEFAULTS = {
     "game_dir": "",                  # empty = the folder DMM Game Player installed the game in
     "launch_mode": "dmm",
     "direct_exe": str(SANDBOX_EXE),
-    "gpu_layers": 99,
+    "gpu_layers": "auto",            # llama.cpp fits the layers to the GPU's free memory
     "ctx": 8192,
     "fit_text": True,                # wrap/auto-size translated text that would overflow its box
     "close_with_game": True,

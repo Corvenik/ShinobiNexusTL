@@ -419,6 +419,18 @@ class UiProgress(unittest.TestCase):
         del app
 
 
+class GpuDevices(unittest.TestCase):
+    def test_parse_list_devices(self):
+        from tlsvc.llama import Server, parse_devices
+        text = ("load_backend: loaded Vulkan backend\nAvailable devices:\n"
+                "  Vulkan0: NVIDIA GeForce RTX 3060 (12288 MiB, 11020 MiB free)\n"
+                "  Vulkan1: Intel(R) UHD Graphics 770 (8044 MiB, 8000 MiB free)\n")
+        self.assertEqual(parse_devices(text), [("Vulkan0", "NVIDIA GeForce RTX 3060", 12288, 11020),
+                                               ("Vulkan1", "Intel(R) UHD Graphics 770", 8044, 8000)])
+        self.assertEqual(parse_devices("Available devices:\n"), [])
+        self.assertEqual(Server(None, 99).gpu_layers, "auto")      # old fixed default now fits to VRAM
+
+
 class LiveDictionaryOnly(unittest.TestCase):
     def test_records_misses_without_translating(self):
         import time

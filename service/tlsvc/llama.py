@@ -1,7 +1,13 @@
-"""llama.cpp runtime (pinned Vulkan build) and llama-server process management."""
+"""llama.cpp runtime (pinned Vulkan build) and llama-server process management.
+
+Vulkan runs on NVIDIA, AMD and Intel GPUs with their normal drivers, so one runtime serves all.
+Layers are placed with llama.cpp's automatic fitting (`-ngl auto`, `--fit on`): everything on the
+GPU when it fits, a GPU/CPU split on smaller cards. CPU-only is the fallback when no GPU works.
+"""
 import ctypes
 import hashlib
 import json
+import re
 import socket
 import subprocess
 import time
@@ -53,6 +59,25 @@ def ensure_runtime(progress=None):
         z.extractall(runtime_dir())
 
 
+_DEVICE = re.compile(r"^\s*(\w+\d+):\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)")
+
+
+def parse_devices(text: str):
+    """[(id, name, total MiB, free MiB)] from `llama-server --list-devices` output."""
+    return [(m.group(1), m.group(2), int(m.group(3)), int(m.group(4)))
+            for m in map(_DEVICE.match, text.splitlines()) if m]
+
+
+def list_devices():
+    """GPUs llama.cpp can use (empty: none, so the model runs on the CPU)."""
+    try:
+        r = subprocess.run([str(server_exe()), "--list-devices"], capture_output=True, timeout=30,
+                           creationflags=CREATE_NO_WINDOW, cwd=str(runtime_dir()))
+        return parse_devices(r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace"))
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -95,10 +120,12 @@ _JOB = None
 
 
 class Server:
-    def __init__(self, model, gpu_layers=99, ctx=8192):
+    def __init__(self, model, gpu_layers="auto", ctx=8192, cpu_only=False):
         self.model = model
-        self.gpu_layers = gpu_layers
+        # 99 was the old fixed default ("all layers"); auto fits the layers to the free VRAM instead
+        self.gpu_layers = "auto" if gpu_layers in (None, 99, "99") else gpu_layers
         self.ctx = ctx
+        self.cpu_only = cpu_only
         self.port = None
         self.proc = None
         self.log_path = LOGS / "llama-server.log"
@@ -114,7 +141,8 @@ class Server:
         LOGS.mkdir(parents=True, exist_ok=True)
         self.port = free_port()
         cmd = [str(server_exe()), "-m", str(self.model.path), "--host", "127.0.0.1", "--port", str(self.port),
-               "-ngl", str(self.gpu_layers), "-c", str(self.ctx), "-np", "1", "--jinja"]
+               "-c", str(self.ctx), "-np", "1", "--jinja"]
+        cmd += ["-dev", "none", "-ngl", "0"] if self.cpu_only else ["-ngl", str(self.gpu_layers)]
         log = open(self.log_path, "w", encoding="utf-8", errors="replace")
         self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      creationflags=CREATE_NO_WINDOW, cwd=str(runtime_dir()))
