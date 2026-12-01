@@ -1,7 +1,19 @@
-"""Glossary: TSV with columns ja, en, kind, note, source. Lines starting with # are comments."""
+"""Glossary: TSV with columns ja, en, kind, note, source. Lines starting with # are comments.
+
+Names (kind "name") of one or two kanji only match on their own, not inside a longer kanji word:
+響 matches in 「響、嘉神」 but not in 影響 ("influence")."""
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
+
+_KANJI = re.compile(r"[㐀-䶿一-鿿豈-﫿々]")
+
+
+def _standalone(text: str, start: int, end: int) -> bool:
+    before = text[start - 1] if start > 0 else ""
+    after = text[end] if end < len(text) else ""
+    return not (_KANJI.match(before) or _KANJI.match(after))
 
 
 @dataclass(frozen=True)
@@ -32,9 +44,15 @@ class Glossary:
     def matches(self, text: str):
         found, covered = [], text
         for t in self.terms:
-            if t.ja in covered:
-                found.append(t)
-                covered = covered.replace(t.ja, "\0" * len(t.ja))  # don't double-count substrings
+            if t.ja not in covered:
+                continue
+            if t.kind == "name" and len(t.ja) <= 2 and _KANJI.match(t.ja[0]):
+                spots = [m.start() for m in re.finditer(re.escape(t.ja), covered)
+                         if _standalone(covered, m.start(), m.start() + len(t.ja))]
+                if not spots:
+                    continue
+            found.append(t)
+            covered = covered.replace(t.ja, "\0" * len(t.ja))  # don't double-count substrings
         return found
 
     @staticmethod

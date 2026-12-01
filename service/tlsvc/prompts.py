@@ -27,8 +27,14 @@ SYSTEM = system(get("en"))   # kept for callers that only translate to English
 CONTEXT_LABELS = {
     "sheet": "UI text (sheet: {ref})",
     "prefab": "UI label baked into a screen",
+    "ui": "UI text",
     "code": "text from the game's code",
     "runtime": "text seen on screen at runtime",
+    "story": "story dialogue. {ref}",
+    "speaker": "a character name shown above story dialogue",
+    "choice": "a dialogue choice the player (whom the characters call Sensei) can pick",
+    "home": "a line a character says to the player (whom the characters call Sensei) on the home screen",
+    "web": "a paragraph of an in-game web page (news or gacha rates); markers stand for its links and formatting. {ref}",
 }
 
 

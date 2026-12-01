@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QSpinBox, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from . import engine as engine_mod
-from . import game, models
+from . import game, models, packs, ready
 from .cloud.providers import PROVIDERS
 from .languages import LANGUAGES
 from .languages import get as get_language
@@ -287,6 +287,81 @@ class ModelRow(QFrame):
         self.note.setText(note)
 
 
+# ---------------------------------------------------------------- ready-made translations
+class ReadyRow(QFrame):
+    """The ready-made translation for the selected language, as published on GitHub (ready.py)."""
+    STATUS = {"missing": ("Not downloaded", "info"), "current": ("Installed", "success"),
+              "update": ("Update available", "warning"), "edited": ("Edited", "warning")}
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.setObjectName("modelRow")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setStyleSheet("font-weight: 600;")
+        top.addWidget(self.title)
+        top.addStretch(1)
+        self.size = muted()
+        top.addWidget(self.size)
+        self.badge = badge()
+        top.addWidget(self.badge)
+        lay.addLayout(top)
+        self.note = muted()
+        lay.addWidget(self.note)
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        self.b_get = QPushButton("Download")
+        self.b_get.setObjectName("primary")
+        self.b_get.clicked.connect(win.download_ready)
+        self.b_retry = QPushButton("Try again")
+        self.b_retry.clicked.connect(win.load_ready)
+        self.b_remove = QPushButton("Remove")
+        self.b_remove.setObjectName("danger")
+        self.b_remove.clicked.connect(win.remove_ready)
+        for b in (self.b_get, self.b_retry, self.b_remove):
+            btns.addWidget(b)
+        lay.addLayout(btns)
+
+    def update_view(self, lang, offer, local, loaded, error, busy):
+        name = get_language(lang).name
+        rec = local[0][1] if local else {}
+        title = (offer.title if offer else rec.get("title")) or f"{name} translation"
+        self.title.setText(f"Ready-made: {title}")
+        self.size.setText(f"{offer.size / 1e6:.1f} MB" if offer else "")
+        st = ready.status(offer) if offer else ("current" if local else None)
+        if busy:
+            set_badge(self.badge, "Downloading…", "info")
+        elif st:
+            set_badge(self.badge, *self.STATUS[st])
+        self.badge.setVisible(busy or st is not None)
+        if offer:
+            facts = [offer.note] if offer.note else []
+            facts += [f"{offer.lines:,} lines" if offer.lines else "", f"updated {offer.updated}" if offer.updated else ""]
+            note = " · ".join(f for f in facts if f)
+            if st == "edited":
+                note += "\nThis copy was changed on this PC. Updating replaces it and keeps your copy as a backup."
+        elif local:
+            note = f"{rec.get('lines', 0):,} lines · updated {rec.get('updated', '?')}. " + (
+                f"Couldn't check for a newer version ({error})." if error else
+                "Checking for a newer version…" if not loaded else "It's no longer listed online; you can keep using it.")
+        elif error:
+            note = f"Couldn't check GitHub for ready-made translations ({error})."
+        elif not loaded:
+            note = "Checking GitHub for ready-made translations…"
+        else:
+            note = (f"No ready-made {name} translation yet. The app translates as you play, and you can import "
+                    "a translation file below.")
+        self.note.setText(note)
+        self.b_get.setText("Update" if st in ("update", "edited") else "Download")
+        self.b_get.setVisible(bool(offer) and not busy and st != "current")
+        self.b_retry.setVisible(bool(error) and not busy and not offer)
+        self.b_remove.setVisible(st not in (None, "missing") and not busy)
+
+
 def _known_folder(guid: str):
     """Path of a Windows known folder given as '{GUID}' (NotifyIconSettings stores paths that way)."""
     class GUID(ctypes.Structure):
@@ -364,6 +439,9 @@ class Window(QMainWindow):
         self.jobs = {}                 # model key -> cancel event
         self.signin_cancel = None
         self.session_errors = []
+        self.ready_offers = None       # ready-made translations listed on GitHub (None: not known yet)
+        self.ready_error = ""
+        self.ready_busy = False
         self.verdict = None
         self.quit_after_finish = False
 
@@ -402,6 +480,8 @@ class Window(QMainWindow):
         self.refresh_models()
         self.refresh_cloud()
         self.refresh_memory()
+        self.refresh_packs()
+        self.load_ready()
         self.check_build()
 
     # ------------------------------------------------------------ engine
@@ -878,12 +958,156 @@ class Window(QMainWindow):
         row.addWidget(self.lang)
         row.addStretch(1)
         lay.addLayout(row)
+        self.ready_row = ReadyRow(self)
+        lay.addWidget(self.ready_row)
         self.mem_label = muted()
         lay.addWidget(self.mem_label)
+        self.pack_label = muted()
+        lay.addWidget(self.pack_label)
+        prow = QHBoxLayout()
+        for text, slot in (("Import translation file…", self.import_pack), ("Open translations folder", self.open_packs),
+                           ("Export my translations…", self.export_pack)):
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            prow.addWidget(b)
+        prow.addStretch(1)
+        lay.addLayout(prow)
         return w
+
+    def refresh_packs(self):
+        lang = self.s.get("target_lang", "en")
+        files = [p for p in packs.packs(lang) if not p.ready_made]
+        if not files:
+            self.pack_label.setText(f"Your translation files: none for {get_language(lang).name}. A file you import "
+                                    "(from a friend, for example) replaces the app's own and the ready-made "
+                                    "translations for every line it has.")
+            return
+        parts = []
+        for p in files:
+            title = f" · {p.title}" if p.title else ""
+            bad = f" · {p.bad_lines} unreadable lines skipped" if p.bad_lines else ""
+            parts.append(f"{p.path.name} ({len(p.entries):,} lines{title}{bad})")
+        self.pack_label.setText("Your translation files (they replace the app's own and the ready-made translations "
+                                "for every line they have): " + "; ".join(parts))
+
+    # ready-made translations (ready.py)
+    def _offer(self):
+        lang = self.s.get("target_lang", "en")
+        return next((o for o in self.ready_offers or [] if o.language == lang), None)
+
+    def refresh_ready(self):
+        lang = self.s.get("target_lang", "en")
+        self.ready_row.update_view(lang, self._offer(), ready.installed(lang), self.ready_offers is not None,
+                                   self.ready_error, self.ready_busy)
+
+    def load_ready(self):
+        """Ask GitHub which ready-made translations exist: a small list, nothing is downloaded."""
+        self.ready_error = ""
+
+        def run():
+            try:
+                self.bus.event.emit("ready-index", (ready.fetch_index(), None))
+            except Exception as e:   # shown in the row
+                self.bus.event.emit("ready-index", (None, ready.describe(e)))
+
+        threading.Thread(target=run, daemon=True).start()
+        self.refresh_ready()
+
+    def download_ready(self):
+        offer = self._offer()
+        if offer is None or self.ready_busy:
+            return
+        if ready.status(offer) == "edited" and QMessageBox.question(
+                self, APP, f"{offer.file} was changed on this PC. Replace it with the published version?\n\n"
+                           f"Your copy is kept as {offer.file}.bak.") != QMessageBox.StandardButton.Yes:
+            return
+        self.ready_busy = True
+
+        def run():
+            try:
+                self.bus.event.emit("ready-done", (offer, None, ready.download(offer)))
+            except Exception as e:   # shown to the user
+                self.bus.event.emit("ready-done", (offer, ready.describe(e), None))
+
+        threading.Thread(target=run, daemon=True).start()
+        self.refresh_ready()
+
+    def remove_ready(self):
+        names = [name for name, _ in ready.installed(self.s.get("target_lang", "en"))]
+        offer = self._offer()
+        if offer is not None and offer.path.exists() and offer.file not in names:
+            names.append(offer.file)
+        if not names or self.ready_busy:
+            return
+        if QMessageBox.question(self, APP, "Remove the ready-made translation from this PC? You can download it "
+                                           "again at any time.") != QMessageBox.StandardButton.Yes:
+            return
+        for name in names:
+            ready.remove(name)
+        self.refresh_ready()
+        self.refresh_packs()
+
+    def import_pack(self):
+        import shutil
+        from . import packs
+        start = str(Path.home() / "Downloads")
+        path, _ = QFileDialog.getOpenFileName(self, "Translation file", start, "Translation files (*.txt);;All files (*)")
+        if not path:
+            return
+        try:
+            pack = packs.read(path)
+        except (OSError, UnicodeError) as e:
+            QMessageBox.warning(self, APP, f"Couldn't read that file: {e}")
+            return
+        if not pack.entries:
+            QMessageBox.warning(self, APP, "No translations found in that file. Each line should look like "
+                                           "Japanese=translation.")
+            return
+        dest = packs.folder() / Path(path).name
+        if dest.exists() and dest.resolve() != Path(path).resolve():
+            if QMessageBox.question(self, APP, f"Replace the existing {dest.name}?") != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.resolve() != Path(path).resolve():
+                shutil.copyfile(path, dest)
+        except OSError:
+            QMessageBox.warning(self, APP, f"Windows didn't allow writing to {dest.parent}. Copy the file there "
+                                           "yourself, or run the translator as administrator once.")
+            return
+        note = "" if pack.language == self.s.get("target_lang", "en") else \
+            f"\n\nThis file is for {get_language(pack.language).name}; it's used when that language is selected."
+        QMessageBox.information(self, APP, f"Added {dest.name}: {len(pack.entries):,} translations.{note}")
+        self.refresh_packs()
+
+    def open_packs(self):
+        from . import packs
+        try:
+            packs.folder().mkdir(parents=True, exist_ok=True)
+            os.startfile(packs.folder())
+        except OSError as e:
+            QMessageBox.warning(self, APP, str(e))
+
+    def export_pack(self):
+        from . import packs
+        from .launcher import dictionary_pairs
+        lang = self.s.get("target_lang", "en")
+        start = str(Path.home() / "Documents" / f"my-translation-{lang}.txt")
+        path, _ = QFileDialog.getSaveFileName(self, "Export translations", start, "Translation files (*.txt)")
+        if not path:
+            return
+        try:
+            n = packs.write(path, lang, dictionary_pairs(lang), title="Exported from Shinobi NEXUS Translator")
+        except OSError as e:
+            QMessageBox.warning(self, APP, str(e))
+            return
+        QMessageBox.information(self, APP, f"Saved {n:,} translations to {path}.\n\nAnyone can use this file by "
+                                           "importing it (or putting it in their translations folder).")
 
     def language_changed(self):
         self.refresh_memory()
+        self.refresh_ready()
+        self.refresh_packs()
         self.refresh_models()
         self.update_summary()
 
@@ -1141,6 +1365,23 @@ class Window(QMainWindow):
             if prov == self.provider_key():
                 self.fill_cloud_models()
                 self.cred_status.setText(f"{len(rows)} models available.")
+        elif kind == "ready-index":
+            offers, err = p
+            if offers is not None:
+                self.ready_offers = offers
+            self.ready_error = err or ""
+            self.refresh_ready()
+        elif kind == "ready-done":
+            offer, err, backup = p
+            self.ready_busy = False
+            self.refresh_ready()
+            self.refresh_packs()
+            if err:
+                QMessageBox.warning(self, APP, f"Couldn't download the ready-made translation: {err}")
+            elif backup or self.ctl.busy():
+                QMessageBox.information(self, APP, " ".join(filter(None, (
+                    f"Your changed copy was kept as {backup}." if backup else "",
+                    "It's used from the next time the game starts." if self.ctl.busy() else ""))))
         elif kind == "signin":
             key, err = p
             self.signin_cancel = None

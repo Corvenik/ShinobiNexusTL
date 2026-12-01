@@ -97,14 +97,23 @@ class TM:
         self.path = Path(path)
         self.lang = lang
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.con = sqlite3.connect(self.path)
+        # Several parts of the app use the memory at once (live translation, web pages, the window):
+        # wait for a busy writer instead of failing, and only write the schema when it isn't current,
+        # so opening a connection never needs the write lock.
+        self.con = sqlite3.connect(self.path, timeout=30)
         self.con.row_factory = sqlite3.Row
-        self.con.execute("PRAGMA journal_mode=WAL")
+        if self.con.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+            self.con.execute("PRAGMA journal_mode=WAL")
         self.con.execute("PRAGMA foreign_keys=ON")
-        if "entries" in {r[0] for r in self.con.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
-            _migrate(self.con, self.path)
-        self.con.executescript(SCHEMA)
-        self.con.execute(f"PRAGMA user_version = {VERSION}")
+        tables = {r[0] for r in self.con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        current = self.con.execute("PRAGMA user_version").fetchone()[0] >= VERSION and \
+            {"entries", "translations", "occurrences", "history"} <= tables
+        if not current:
+            if "entries" in tables:
+                _migrate(self.con, self.path)
+            self.con.executescript(SCHEMA)
+            self.con.execute(f"PRAGMA user_version = {VERSION}")
+            self.con.commit()
 
     def commit(self):
         self.con.commit()

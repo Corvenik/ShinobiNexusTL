@@ -1,14 +1,38 @@
 """One translation pipeline for the CLI, bulk preparation and live play:
-mask markup -> provider -> restore + verify -> glossary check, with one deterministic retry."""
+mask markup -> provider -> restore + verify -> glossary check, with one deterministic retry.
+Markup that wraps the whole text is set aside and put back after translation. When a line's only
+markup is <br> and the model keeps dropping it, the line is retried with ordinary line breaks,
+which the game's text renderer shows the same way."""
+import re
 import time
 
 from .glossary import Glossary
-from .protect import protect, restore
+from .protect import outer_markup, protect, restore
 from .providers import EmptyOutput, unwrap_quotes
+
+
+_BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
 
 
 def translate(prov, gl: Glossary, src: str, origin: str, ref: str):
     """Return (translation or None, checks dict). None means: do not use (checks say why)."""
+    head, core, tail = outer_markup(src)
+    if head:
+        text, checks = translate(prov, gl, core, origin, ref)
+        return (head + text + tail if text is not None else None), checks
+    text, checks = _translate(prov, gl, src, origin, ref)
+    if text is None:
+        _, tokens = protect(src)
+        if tokens and all(_BR.fullmatch(t) for t in tokens):
+            plain, retry = _translate(prov, gl, _BR.sub("\n", src), origin, ref)
+            if plain is not None:
+                retry["warnings"] = retry.get("warnings", []) + ["<br> markers became line breaks"]
+                retry["attempts"] = checks.get("attempts", 0) + retry.get("attempts", 0)
+                return plain, retry
+    return text, checks
+
+
+def _translate(prov, gl: Glossary, src: str, origin: str, ref: str):
     masked, tokens = protect(src)
     terms = gl.matches(src)
     budget = max(64, 4 * len(src) + 32)

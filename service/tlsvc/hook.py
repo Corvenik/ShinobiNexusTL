@@ -23,9 +23,10 @@ class HookSession:
     def attach(self, pid):
         self._load(pid)
 
-    def spawn(self, argv, cwd):
-        """Start suspended (hooks go in before IL2CPP initialises); call resume() after the dictionary."""
-        pid = self.device.spawn(argv, cwd=cwd)
+    def spawn(self, argv, cwd, env=None):
+        """Start suspended (hooks go in before IL2CPP initialises); call resume() after the dictionary.
+        env: variables added to the game's inherited environment."""
+        pid = self.device.spawn(argv, cwd=cwd, env=env) if env else self.device.spawn(argv, cwd=cwd)
         self._load(pid)
         return pid
 

@@ -1,18 +1,40 @@
 # Glossary: ja<TAB>en<TAB>kind<TAB>note<TAB>source
 # Every term is injected into translation requests where it appears, and checked in the output.
-# Lines starting with # are ignored: candidates below need a decision before they are enabled.
+# Lines starting with # are ignored. Edit freely: an edited glossary is never replaced by app updates.
 ja	en	kind	note	source
 閃乱カグラ	Senran Kagura	franchise		official English releases
 シノビNEXUS	Shinovi NEXUS	title	romanisation used by the publisher	hpgames.jp/shinovi-nexus, X @shinovi_nexus
 シノビマスター 閃乱カグラ NEW LINK	Shinobi Master Senran Kagura: New Link	title	the previous game (2019)	English release (Nutaku)
 死塾月閃女学館	Gessen Girls' Academy	school		Senran Kagura Estival Versus (English release)
 秘立蛇女子学園	Hebijo Clandestine Girls' Academy	school		Senran Kagura Shinovi Versus (English release)
+輝立天翔学院	Kiritsu Tensho Academy	school	new academy in this game	Senran Kagura wiki
+半蔵学院	Hanzo National Academy	school		Senran Kagura Burst (English release)
 秘伝忍法	Secret Ninja Art	term		Senran Kagura Shinovi Versus (English release)
 忍転身	Shinobi Transformation	term		Senran Kagura Shinovi Versus (English release)
-# Candidates (no official English yet; appear in this game's text):
-# 輝立天翔学院	?	school	new academy in this game; needs a name
-# 忍魂	?	currency	premium currency (有償忍魂 = paid, 無償 = free); needs a name
-# 忍務	?	term	pun on 任務 (mission); suggestion: Mission or Shinobi Mission
-# 忍法	?	term	suggestion: Ninja Art (matches Secret Ninja Art)
-# 忍気	?	term	resource spent on 忍法; suggestion: Ninki or Shinobi Energy
-# 連携パスワード	?	ui	account-link password; suggestion: Link Password
+忍法	Ninja Art	term	matches Secret Ninja Art	project choice
+先生	Sensei	term	what the characters call the player	project choice
+忍魂	Shinobi Soul	currency	premium currency (有償 = paid, 無償 = free)	project choice
+忍務	Mission	term	pun on 任務 (mission)	project choice
+忍気	Shinobi Energy	term	resource spent on Ninja Arts	project choice
+忍茶	Shinobi Tea	item	restores stamina (大 = Large)	project choice, like Shinobi Soul
+紅姫	Benihime	name	Hebijo	official site (character/benihime)
+紅ちゃん	Beni-chan	name	Benihime's nickname	official reading of 紅姫
+嘉神	Kagami	name	Hebijo	official site (character/kagami)
+凪	Nagi	name	Hebijo	official site (character/nagi)
+胡桃	Komomo	name	Hebijo	official site (character/komomo)
+響	Hibiki	name	Hebijo	official site (character/hibiki)
+祈	Inori	name	Tensho	official site (character/inori)
+橙華	Touka	name	Tensho	official site (character/touka)
+サラ	Sara	name	Tensho	official site (character/sara)
+藍染	Aizen	name	Tensho	official site (character/aizen)
+刃霧	Hagiri	name	Tensho	official site (character/hagiri)
+煌	Kira	name		official site (character/kira)
+比良坂	Hirasaka	name		official site (character/hirasaka)
+ラモル	Ramoru	name	Hirasaka's stalactite, called ラモルちゃん	official site (character/hirasaka) gives no Latin spelling; Hepburn
+月光	Gekko	name		official site (character/gekko)
+閃光	Senko	name		official site (character/senko)
+久遠	Kuon	name		official site (character/kuon)
+雅緋	Miyabi	name	Hebijo	series English releases
+忌夢	Imu	name	Hebijo	series English releases
+斑鳩	Ikaruga	name	Hanzo	series English releases
+春花	Haruka	name	Crimson Squad	series English releases

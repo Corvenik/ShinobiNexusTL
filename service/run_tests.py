@@ -431,6 +431,266 @@ class GpuDevices(unittest.TestCase):
         self.assertEqual(Server(None, 99).gpu_layers, "auto")      # old fixed default now fits to VRAM
 
 
+class TranslationFiles(unittest.TestCase):
+    def test_read_write_language_and_override(self):
+        from tlsvc import packs, paths
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "translations"
+            old, old_ready = paths.TRANSLATIONS, packs.READY
+            packs.TRANSLATIONS, packs.READY = folder, Path(d) / "ready"
+            try:
+                n = packs.write(folder / "a-base.txt", "en", [("閉じる", "Close"), ("開く", "Open"), ("a=b", "x\ny")],
+                                title="Base")
+                self.assertEqual(n, 3)
+                (folder / "b-friend-en.txt").write_text("閉じる=Shut\nnot a translation line\n戻る=Back\n", encoding="utf-8")
+                (folder / "story.fr.txt").write_text("閉じる=Fermer\n", encoding="utf-8")
+                base = packs.read(folder / "a-base.txt")
+                self.assertEqual((base.language, base.title, base.entries["a=b"]), ("en", "Base", "x\ny"))
+                friend = packs.read(folder / "b-friend-en.txt")
+                self.assertEqual((friend.language, friend.bad_lines), ("en", 1))      # bad line skipped, counted
+                self.assertEqual(packs.read(folder / "story.fr.txt").language, "fr")  # language from the file name
+                merged = packs.merged("en")
+                self.assertEqual(merged, {"閉じる": "Shut", "開く": "Open", "a=b": "x\ny", "戻る": "Back"})
+                self.assertEqual(packs.merged("fr"), {"閉じる": "Fermer"})
+            finally:
+                packs.TRANSLATIONS, packs.READY = old, old_ready
+
+
+class ReadyMade(unittest.TestCase):
+    """Ready-made translations from a stand-in for the GitHub release (a local web server)."""
+
+    def test_download_update_changed_copy_and_precedence(self):
+        import hashlib
+        import http.server
+        import json
+        import threading
+        from functools import partial
+        from tlsvc import packs, ready
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        with tempfile.TemporaryDirectory() as d:
+            site, data, folder = Path(d) / "site", Path(d) / "data", Path(d) / "translations"
+            site.mkdir()
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(site)))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            old = ready.BASE, ready.READY, packs.READY, packs.TRANSLATIONS
+            ready.BASE = f"http://127.0.0.1:{server.server_address[1]}/"
+            ready.READY = packs.READY = data
+            packs.TRANSLATIONS = folder
+
+            def publish(body):
+                raw = body.encode("utf-8")
+                (site / "full-en.txt").write_bytes(raw)
+                (site / "index.json").write_text(json.dumps({"format": 1, "files": [
+                    {"language": "en", "file": "full-en.txt", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                     "lines": body.count("="), "title": "Full English translation", "updated": "2026-12-01"},
+                    {"language": "en", "file": "../evil.txt", "size": 1, "sha256": "0" * 64},   # a path: refused
+                    {"language": "xx", "file": "x-xx.txt", "size": 1, "sha256": "0" * 64},      # unknown language
+                    {"language": "en", "file": "bad.txt", "size": 1, "sha256": "not hex"}]}), encoding="utf-8")
+                offers = ready.fetch_index(timeout=5)
+                self.assertEqual([o.file for o in offers], ["full-en.txt"])
+                return offers[0]
+
+            try:
+                o = publish("// language: en\n閉じる=Close\n開く=Open\n")
+                self.assertEqual(ready.status(o), "missing")
+                self.assertIsNone(ready.download(o, timeout=5))
+                self.assertEqual(ready.status(o), "current")
+                self.assertEqual(packs.merged("en"), {"閉じる": "Close", "開く": "Open"})
+                # a newer version is offered, never applied on its own
+                o2 = publish("// language: en\n閉じる=Close\n開く=Open (v2)\n")
+                self.assertEqual(ready.status(o2), "update")
+                self.assertEqual(packs.merged("en")["開く"], "Open")
+                ready.download(o2, timeout=5)
+                self.assertEqual(packs.merged("en")["開く"], "Open (v2)")
+                # a file of the user's own (imported, a friend's) wins over the ready-made one
+                packs.write(folder / "a-friend-en.txt", "en", [("開く", "Unfold")])
+                self.assertEqual(packs.merged("en")["開く"], "Unfold")
+                self.assertEqual([p.ready_made for p in packs.packs("en")], [True, False])
+                # changed on this PC: reported, and updating keeps the changed copy (as .bak, never loaded)
+                o2.path.write_text("// language: en\n閉じる=Shut\n", encoding="utf-8")
+                o3 = publish("// language: en\n閉じる=Close (v3)\n")
+                self.assertEqual(ready.status(o3), "edited")
+                backup = ready.download(o3, timeout=5)
+                self.assertIn("Shut", backup.read_text(encoding="utf-8"))
+                self.assertEqual(ready.status(o3), "current")
+                self.assertEqual(len(packs.packs("en")), 2)
+                # a download that doesn't match the list is refused and the installed file stays
+                with self.assertRaises(IOError):
+                    ready.download(ready.Offer("en", "full-en.txt", o3.size, "0" * 64), timeout=5)
+                self.assertEqual(ready.status(o3), "current")
+                self.assertEqual([name for name, _ in ready.installed("en")], ["full-en.txt"])
+                ready.remove("full-en.txt")
+                self.assertEqual((ready.installed("en"), o3.path.exists()), ([], False))
+                with self.assertRaises(ValueError):
+                    ready.remove("../x.txt")
+            finally:
+                ready.BASE, ready.READY, packs.READY, packs.TRANSLATIONS = old
+                server.shutdown()
+                server.server_close()
+
+
+class MemoryConcurrency(unittest.TestCase):
+    def test_open_while_another_connection_is_writing(self):
+        # Real bug (1.1.0 dev): opening the memory always wrote the schema version, so it failed with
+        # "database is locked" while live translation held a write transaction.
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "tm.sqlite"
+            writer = TM(p)
+            writer.add_source("閉じる", "sheet", "x")          # open write transaction, not committed
+            reader = TM(p)                                      # must not need the write lock
+            self.assertIsNotNone(reader.stats())
+            reader.close()
+            writer.close()
+
+
+class WebPages(unittest.TestCase):
+    def test_dictionary_first_then_engine_with_previous_paragraph(self):
+        import time
+        from tlsvc import packs, webview
+        from tlsvc.languages import get
+
+        class Engine:
+            target, name, model = get("en"), "fake", "m"
+            refs = []
+
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                Engine.refs.append(ref)
+                return masked.replace("お詫び", "Apology").replace("<", "<")
+
+        class Page:
+            closed = False
+            applied = {}
+
+            def apply(self, item_id, translation):
+                Page.applied[item_id] = translation
+
+        with tempfile.TemporaryDirectory() as d:
+            old_tm, old_packs, old_ready = webview.TM_PATH, packs.TRANSLATIONS, packs.READY
+            webview.TM_PATH, packs.TRANSLATIONS, packs.READY = Path(d) / "tm.sqlite", Path(d) / "translations", Path(d) / "ready"
+            try:
+                packs.write(packs.TRANSLATIONS / "en.txt", "en", [("お知らせ", "News")])
+                web = webview.WebTranslator(0, "en", Engine(), None)
+                threading_start = __import__("threading").Thread(target=web._work, daemon=True)
+                threading_start.start()
+                web.request(Page(), {"url": "https://x/a.html?p=1", "items": [
+                    {"id": 1, "text": "お知らせ"},                          # translation file: immediate
+                    {"id": 2, "text": "<x1>お詫び</x1>について"}]})         # engine, markers kept
+                for _ in range(50):
+                    if 2 in Page.applied:
+                        break
+                    time.sleep(0.05)
+                web.stop()
+                threading_start.join(5)            # closes its dictionary connection
+            finally:
+                webview.TM_PATH, packs.TRANSLATIONS, packs.READY = old_tm, old_packs, old_ready
+        self.assertEqual(Page.applied[1], "News")
+        self.assertEqual(Page.applied[2], "<x1>Apology</x1>について")
+        self.assertIn("Previous paragraph: お知らせ", Engine.refs[0])
+
+
+class BrFallback(unittest.TestCase):
+    def test_br_dropped_twice_becomes_line_break(self):
+        from tlsvc import pipeline
+        from tlsvc.languages import get
+
+        class Drops:
+            target, name, model = get("en"), "fake", "m"
+
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                return "Huh?\nAre you mocking me?" if "⟦" not in masked else "Huh? Are you mocking me?"
+
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d) / "g.tsv"
+            g.write_text("ja\ten\n", encoding="utf-8")
+            text, checks = pipeline.translate(Drops(), Glossary(g), "ああ？<br>おちょくってんのか？", "story", "")
+        self.assertEqual(text, "Huh?\nAre you mocking me?")
+        self.assertIn("<br> markers became line breaks", checks["warnings"])
+
+
+class WholeTextMarkup(unittest.TestCase):
+    """Real failures (1.1.0 bulk run, news pages): small models move the markers of a tag pair that
+    wraps the whole text to the end. The wrapper is now set aside and put back."""
+
+    def test_wrapper_set_aside(self):
+        from tlsvc.protect import outer_markup
+        self.assertEqual(outer_markup('<style="RD_01">入力内容が異なります</style>'),
+                         ('<style="RD_01">', "入力内容が異なります", "</style>"))
+        self.assertEqual(outer_markup("<x1><x2>お詫び</x2></x1>"), ("<x1><x2>", "お詫び", "</x2></x1>"))
+        self.assertEqual(outer_markup("<b>A</b>と<b>B</b>")[0], "")                 # two pairs: not a wrapper
+        self.assertEqual(outer_markup('<style="RD_01">{0} 円</style>をこえて')[0], "")
+        self.assertEqual(outer_markup("<b>A<b>B</b>C</b>"), ("<b>", "A<b>B</b>C", "</b>"))
+
+    def test_pipeline_puts_the_wrapper_back(self):
+        from tlsvc import pipeline
+        from tlsvc.languages import get
+
+        class MovesMarkers:            # what Gemma did: every marker at the end
+            target, name, model = get("en"), "fake", "m"
+            seen = []
+
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                MovesMarkers.seen.append(masked)
+                marks = "".join(re.findall(r"⟦\d+⟧", masked))
+                return "You are out of stamina." + (" " + marks if marks else "")
+
+        import re
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d) / "g.tsv"
+            g.write_text("ja\ten\n", encoding="utf-8")
+            text, checks = pipeline.translate(MovesMarkers(), Glossary(g), '<style="RD_01">スタミナが不足しています。</style>',
+                                              "sheet", "")
+        self.assertEqual(text, '<style="RD_01">You are out of stamina.</style>')
+        self.assertEqual(MovesMarkers.seen, ["スタミナが不足しています。"])        # no markers to lose
+
+    def test_highlight_around_a_number_counts_as_text(self):
+        src = '<style="RD_01">{0} 円</style>をこえて買うことはできません。'
+        masked, tokens = protect(src)
+        out, errors, _ = restore(src, "Cannot buy for more than ⟦0⟧⟦1⟧ ⟦2⟧ yen.", tokens)
+        self.assertEqual(errors, [])
+        self.assertEqual(out, 'Cannot buy for more than <style="RD_01">{0} </style> yen.')
+
+
+class GlossaryNames(unittest.TestCase):
+    def test_short_names_only_on_their_own(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "g.tsv"
+            p.write_text("ja\ten\tkind\n響\tHibiki\tname\n胡桃\tKomomo\tname\n", encoding="utf-8")
+            g = Glossary(p)
+            self.assertEqual([t.en for t in g.matches("響、胡桃と組め。")], ["Komomo", "Hibiki"])
+            self.assertEqual(g.matches("それは影響が大きい。"), [])
+
+
+class ShippedFiles(unittest.TestCase):
+    def test_unedited_copy_follows_updates_edited_copy_is_kept(self):
+        from tlsvc import paths
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "defaults").mkdir()
+            default, target = d / "defaults" / "glossary.tsv", d / "user" / "glossary.tsv"
+            old_defaults, old_gl, old_val = paths.DEFAULTS, paths.GLOSSARY, paths.VALIDATED
+            paths.DEFAULTS, paths.GLOSSARY, paths.VALIDATED = d / "defaults", target, d / "user" / "v.json"
+            try:
+                default.write_text("v1\n", encoding="utf-8")
+                paths._seed()
+                self.assertEqual(target.read_text(encoding="utf-8"), "v1\n")          # first run
+                default.write_text("v2\n", encoding="utf-8")
+                paths._seed()
+                self.assertEqual(target.read_text(encoding="utf-8"), "v2\n")          # unedited: updated
+                target.write_text("mine\n", encoding="utf-8")
+                default.write_text("v3\n", encoding="utf-8")
+                paths._seed()
+                self.assertEqual(target.read_text(encoding="utf-8"), "mine\n")        # edited: kept
+            finally:
+                paths.DEFAULTS, paths.GLOSSARY, paths.VALIDATED = old_defaults, old_gl, old_val
+
+
 class LiveDictionaryOnly(unittest.TestCase):
     def test_records_misses_without_translating(self):
         import time

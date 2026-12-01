@@ -38,19 +38,49 @@ AGENT = PACKAGE / "agent" / "hook.js"
 MODEL_CATALOG = PACKAGE / "models.json"
 DEFAULTS = PACKAGE / "defaults"
 SANDBOX_EXE = ROOT / "sandbox" / "game" / "ShinoviNexus.exe"   # developer test copy (direct mode)
+# Translation files people share: the `translations` folder of the installation (from source: of
+# the repository). Replacing a file there is all it takes to use someone else's translation.
+TRANSLATIONS = (Path(sys.executable).resolve().parent if FROZEN else ROOT) / "translations"
+# Ready-made translations downloaded in the app (ready.py): kept with the user's data, like models.
+READY = DATA / "translations"
 
 
 def export_path(lang: str) -> Path:
     return EXPORT_DIR / lang / "Text" / "tm_export.txt"
 
 
+def _sha(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# Files shipped by earlier versions without a .shipped marker (1.0.0): recognised by content.
+_EARLIER_SHIPPED = {"glossary.tsv": {"9a07459757ebba9c660000c0ba0228cc0e1a136afd93aa4878f8a5e8869f2062"}}
+
+
 def _seed():
-    """First run: copy the shipped glossary and validated-build list where the app can update them."""
+    """Copy the shipped glossary and validated-build list where the app can update them. A copy
+    the user never edited follows newer shipped versions; an edited one is left alone. The hash
+    of the last shipped copy is kept in <file>.shipped."""
     for default, target in ((DEFAULTS / "glossary.tsv", GLOSSARY), (DEFAULTS / "validated_builds.json", VALIDATED)):
+        marker = target.with_name(target.name + ".shipped")
         try:
-            if default.exists() and not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(default, target)
+            if not default.exists():
+                continue
+            new = _sha(default)
+            if target.exists():
+                current = _sha(target)
+                old = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
+                if current == new:          # already current: remember it as shipped
+                    if old != new:
+                        marker.write_text(new, encoding="utf-8")
+                    continue
+                unedited = current == old if old else current in _EARLIER_SHIPPED.get(target.name, ())
+                if not unedited:
+                    continue   # edited by the user (or of unknown origin): never overwrite
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(default, target)
+            marker.write_text(new, encoding="utf-8")
         except OSError:
             pass
 

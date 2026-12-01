@@ -8,6 +8,7 @@ Launch modes (settings["launch_mode"]):
   direct        test copy of the game, no login
 """
 import json
+import os
 import subprocess
 import threading
 import time
@@ -15,12 +16,14 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from . import dmm, game, pipeline, xunity
+from . import dmm, game, packs, pipeline, webview, xunity
 from .db import RANK, TM
 from .engine import Engine
 from .glossary import Glossary
 from .hook import HookSession
 from .live import LiveTranslator
+from .llama import free_port
+from .webview import WebTranslator
 from .paths import GLOSSARY, LOGS, SANDBOX_EXE, SETTINGS, TM_PATH, export_path
 
 DEFAULTS = {
@@ -39,6 +42,7 @@ DEFAULTS = {
     "gpu_layers": "auto",            # llama.cpp fits the layers to the GPU's free memory
     "ctx": 8192,
     "fit_text": True,                # wrap/auto-size translated text that would overflow its box
+    "translate_web": True,           # translate the in-game web pages (news, gacha rates) in place
     "close_with_game": True,
     "allow_new_engine": False,       # hook a Unity/IL2CPP version never validated before
 }
@@ -70,11 +74,14 @@ def game_dir(settings):
 
 
 def dictionary_pairs(lang="en"):
+    """What the hook gets: the app's own translations, overridden by the translation files."""
     tm = TM(TM_PATH, lang)
     try:
-        return [[r["source"], r["translation"]] for r in tm.translated(RANK["provisional"])]
+        table = {r["source"]: r["translation"] for r in tm.translated(RANK["provisional"])}
     finally:
         tm.close()
+    table.update(packs.merged(lang))
+    return [[s, t] for s, t in table.items()]
 
 
 def export_dictionary(lang="en"):
@@ -145,9 +152,10 @@ class Controller:
     def _play(self):
         s = self.settings
         lang = s.get("target_lang", "en")
-        engine = live = hook = None
+        engine = live = hook = prov = web = None
         pid, closed = None, False
         agent = {}
+        self._web_port = None
         try:
             mode = s["launch_mode"]
             gdir = Path(s["direct_exe"]).parent if mode == "direct" or self.test_launch_cmd else game_dir(s)
@@ -196,11 +204,18 @@ class Controller:
 
                 hook = HookSession(on_message)
                 pairs = [p for p in dictionary_pairs(lang) if p[0] not in self.test_force_live]
-                self.emit("log", f"Dictionary ({lang}): {len(pairs)} entries")
+                files = packs.packs(lang)
+                self.emit("log", f"Dictionary ({lang}): {len(pairs)} entries"
+                          + (f", including {len(files)} translation file(s)" if files else ""))
+                if s.get("translate_web", True):
+                    self._web_port = free_port()
 
             pid = self._launch(mode, gdir, hook, pairs)
             if pid is None:
                 return
+            if hook and self._web_port:
+                web = WebTranslator(self._web_port, lang, prov, live, self.emit)
+                web.start()
 
             if not hook:
                 state = "translation off"
@@ -240,6 +255,10 @@ class Controller:
             self.emit("error", f"{e}")
             self._logf.write(traceback.format_exc() + "\n")
         finally:
+            if web:
+                web.stop()
+                self.emit("log", f"Web pages: {web.stats['pages']} opened, {web.stats['translated']} paragraphs "
+                                 f"translated, {web.stats['from_dictionary']} from the dictionary")
             if hook:
                 hook.detach()
             if live:
@@ -254,8 +273,14 @@ class Controller:
             self.emit("status", "Idle")
             self.emit("finished", {"game_closed": closed})
 
+    def _web_env(self):
+        return {webview.ENV: webview.browser_args(self._web_port)} if self._web_port else None
+
     def _send_setup(self, hook, pairs):
-        hook.post({"type": "config", "fit": bool(self.settings.get("fit_text", True))})
+        config = {"type": "config", "fit": bool(self.settings.get("fit_text", True))}
+        if self._web_port:   # games we attach to: set before their web browser starts
+            config["webviewArgs"] = webview.browser_args(self._web_port)
+        hook.post(config)
         hook.send_dictionary(pairs)
 
     def _launch(self, mode, gdir, hook, pairs):
@@ -307,12 +332,13 @@ class Controller:
         return pid
 
     def _spawn(self, hook, argv, cwd, pairs):
+        env = self._web_env()
         if hook:
-            pid = hook.spawn(argv, cwd)
+            pid = hook.spawn(argv, cwd, env)
             self._send_setup(hook, pairs)
             hook.resume()
             return pid
-        return subprocess.Popen(argv, cwd=cwd).pid
+        return subprocess.Popen(argv, cwd=cwd, env={**os.environ, **env} if env else None).pid
 
     def _attach(self, hook, pid, pairs):
         for attempt in range(1, 6):

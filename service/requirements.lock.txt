@@ -26,3 +26,4 @@ truststore==0.10.5
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 urllib3==2.8.0
+websocket-client==1.9.2

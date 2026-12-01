@@ -4,7 +4,7 @@
 // field offsets come from il2cpp_field_get_offset). It never touches integrity checks.
 //
 // host -> agent : {type:'dict', entries:[[src,en],...]}  {type:'tr', source, translation}
-//                 {type:'disable'}  {type:'config', fit:bool}
+//                 {type:'disable'}  {type:'config', fit:bool, webviewArgs:string}
 // agent -> host : {kind:'ready'|'hooked'|'hook-missing'|'miss'|'stats'|'error'|'disabled', ...}
 
 const JP = /[぀-ヿ㐀-鿿ｦ-ﾟ]/;
@@ -412,6 +412,13 @@ function onMessage(msg) {
       if (msg.source.indexOf('{') >= 0) for (const s of waiting.keys()) { if (s !== msg.source && lookup(s) !== undefined) ready.push(s); }
     } else if (msg.type === 'config') {
       if (typeof msg.fit === 'boolean') fitEnabled = msg.fit;
+      if (typeof msg.webviewArgs === 'string') {
+        // The game's in-game web pages (WebView2) read their browser switches from this variable when
+        // the browser starts: the app uses it to reach and translate those pages (localhost only).
+        const setEnv = new NativeFunction(Module.getExportByName('kernel32.dll', 'SetEnvironmentVariableW'),
+                                          'int', ['pointer', 'pointer']);
+        setEnv(Memory.allocUtf16String('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'), Memory.allocUtf16String(msg.webviewArgs));
+      }
     } else if (msg.type === 'disable') {
       enabled = false;
       log('disabled', { reason: 'requested by launcher' });

@@ -46,6 +46,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[Dirs]
+; translation files people share: dropping a file here is all it takes, also in an all-users install
+; (Program Files), where folders are otherwise read-only without admin rights. It only ever holds text.
+Name: "{app}\translations"; Permissions: users-modify
+
 [InstallDelete]
 ; program files from an earlier version (never user data, which lives in %LOCALAPPDATA%)
 Type: filesandordirs; Name: "{app}\_internal"
@@ -82,9 +87,13 @@ begin
   if CurUninstallStep = usPostUninstall then
   begin
     DataDir := ExpandConstant('{localappdata}\ShinobiNexusTL');
-    if DirExists(DataDir) and (not UninstallSilent) then
-      if MsgBox('Also delete your settings, dictionary and downloaded models?' + #13#10#13#10 + DataDir,
+    if (DirExists(DataDir) or DirExists(ExpandConstant('{app}\translations'))) and (not UninstallSilent) then
+      if MsgBox('Also delete your settings, dictionary, downloaded models and translation files?' + #13#10#13#10 + DataDir,
                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      begin
         DelTree(DataDir, True, True, True);
+        DelTree(ExpandConstant('{app}\translations'), True, True, True);
+        RemoveDir(ExpandConstant('{app}'));
+      end;
   end;
 end;

@@ -23,8 +23,12 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 4. **Choose how the game starts (under Game):**
    - **Fast launch:** uses your DMM login without opening DMM Game Player.
    - **DMM Game Player:** the normal way.
-5. **Choose your language and click ▶ Play.** The app waits in the system tray and closes when the
-   game closes. To quit it at any time, right-click its tray icon and choose **Quit**.
+5. **Choose your language (under Language).** Optionally, click **Download** next to
+   *Ready-made: Full English translation*. It covers the story, home-screen lines, choices and menus,
+   so they show translated from the start. When a better version is published, an **Update** button
+   appears there. See [Translation files](#translation-files).
+6. **Click ▶ Play.** The app waits in the system tray and closes when the game closes. To quit it at
+   any time, right-click its tray icon and choose **Quit**.
 
 ## Engines
 
@@ -42,8 +46,10 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 
 ## Good to know
 
-- **Data:** settings, dictionary and models are in `%LOCALAPPDATA%\ShinobiNexusTL`. Uninstalling
-  asks whether to delete them.
+- **Data:** settings, dictionary, models and downloaded translations are in
+  `%LOCALAPPDATA%\ShinobiNexusTL`. Uninstalling asks whether to delete them.
+- **Update check:** when its window opens, the app asks GitHub which ready-made translations exist.
+  Nothing is downloaded until you click.
 - **Dictionary:** starts empty and fills as you play. Each text is translated once, then shown
   instantly.
 - **Languages:** English, French, German, Spanish, Portuguese (BR/PT), Italian, Dutch, Indonesian,
@@ -51,12 +57,35 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 - **Long text** wraps, or shrinks a little, to fit its box.
 - **Fast launch falls back to DMM Game Player** when it can't start the game directly (an update is
   pending, the login expired, or the app isn't tunneled).
-- **Not translated:** in-game web pages (notices, gacha rates), text inside images, and voice.
+- **News and gacha-rate pages** are translated inside the game's own browser before they're shown,
+  keeping their layout and links.
+- **Not translated:** text drawn inside pictures (banners, title cards), and voice.
+
+## Translation files
+
+A translation file is plain text, one line per text: `Japanese=translation`. Escapes: `\n` is a line
+break, `\=` an equals sign. Lines starting with `//` are comments; `// language: fr` sets the language
+(otherwise it's taken from the file name, e.g. `story-fr.txt`, or English).
+
+- **Ready-made:** the app downloads these from the
+  [Ready-made translations](https://github.com/Newangel105/ShinobiNexusTL/releases/tag/translations)
+  release (**Language → Download**), checks them against a published SHA-256 and keeps them in the
+  data folder.
+- **Your own files:** the `translations` folder in the install folder (**Open translations folder**
+  in the app). Every file there is used for its language.
+- **What wins:** your own files, then the ready-made translation, then the app's own translations.
+  Text that isn't in any file is still translated by your engine.
+- **Several files of your own:** they're combined in name order; a later file wins where both have a
+  line.
+- **Sharing:** **Export my translations…** saves everything you have (files plus your own dictionary)
+  as one file anyone can import. To use a better translation, replace the file and that's it.
 
 ## Safety
 
 - **No game files are changed.** The translator runs inside the game, in memory, only while you
   play.
+- **News pages:** to translate them, the app switches on the debugging port of the game's embedded
+  browser while the game runs (on `127.0.0.1` only, so only programs on your PC can reach it).
 - **It doesn't hide itself** from any protection.
 - **Terms of service:** the game's terms (Art. 13) prohibit third-party tools, client
   modification, and use outside Japan. The risk to your account is yours to weigh.

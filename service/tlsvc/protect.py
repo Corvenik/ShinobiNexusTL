@@ -60,11 +60,27 @@ def _pairs(tokens):
     return pairs
 
 
-def _inner(masked: str, i: int, j: int) -> str:
+def _inner(masked: str, i: int, j: int, tokens) -> str:
+    """What a tag pair wraps, without its tags. A placeholder ({0}) counts as content: a highlight
+    around just a number is still a highlight."""
     a, b = masked.find(TOKEN.format(i)), masked.find(TOKEN.format(j))
     if a < 0 or b < 0 or b < a:
         return ""
-    return TOKEN_RE.sub("", masked[a + len(TOKEN.format(i)):b])
+    return TOKEN_RE.sub(lambda m: "#" if int(m.group(1)) < len(tokens) and not _is_tag(tokens[int(m.group(1))])
+                        else "", masked[a + len(TOKEN.format(i)):b])
+
+
+def outer_markup(text: str):
+    """(head, core, tail) when one tag pair wraps the whole text ('<style="RD_01">…</style>', a web
+    page's '<x1>…</x1>'), else ('', text, ''). Such a wrapper is set aside during translation: small
+    models tend to move its markers to the end, and it changes nothing about the words inside."""
+    masked, tokens = protect(text)
+    last = len(tokens) - 1
+    if last < 1 or not masked.startswith(TOKEN.format(0)) or not masked.endswith(TOKEN.format(last)):
+        return "", text, ""
+    if (0, last) not in _pairs(tokens):
+        return "", text, ""
+    return tokens[0], text[len(tokens[0]):len(text) - len(tokens[last])], tokens[last]
 
 
 def restore(source: str, translated: str, tokens):
@@ -86,7 +102,7 @@ def restore(source: str, translated: str, tokens):
     if not errors:
         masked_src, _ = protect(source)
         for i, j in _pairs(tokens):
-            if _inner(masked_src, i, j).strip() and not _inner(translated, i, j).strip():
+            if _inner(masked_src, i, j, tokens).strip() and not _inner(translated, i, j, tokens).strip():
                 errors.append(f"tags {tokens[i]!r}...{tokens[j]!r} now wrap no text")
     out = translated
     for i, tok in enumerate(tokens):
