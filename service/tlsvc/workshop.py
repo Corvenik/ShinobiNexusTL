@@ -64,6 +64,14 @@ def edit_problems(source, text):
     return errors, warnings
 
 
+def kind_of(ln):
+    """How the line was found, or for a text known only from a file, a guess from the text itself:
+    sentences and line breaks are dialogue (stat terms like 体力 = HP don't apply there)."""
+    if ln.origin in _NO_CONTEXT:
+        return "story" if _SENTENCE.search(ln.source) else "ui"
+    return ln.origin
+
+
 @dataclass
 class Line:
     source: str
@@ -176,7 +184,7 @@ class Workshop:
         else:
             ln.text, ln.kind, ln.file = "", "missing", ""
         if ln.kind in ("machine", "redone"):
-            terms = self.gl.matches(ln.source, ln.origin)
+            terms = self.gl.matches(ln.source, kind_of(ln))
             ln.warnings = Glossary.check(ln.text, terms, self.lang) if terms else []
         elif ln.kind != "missing":
             ln.warnings = []
@@ -217,7 +225,7 @@ class Workshop:
             if low and low not in ln.source.lower() and low not in ln.text.lower():
                 continue
             if term is not None and not (ln.source.strip() == term.ja if term.kind == "label"
-                                         else term in self.gl.matches(ln.source, ln.origin)):
+                                         else term in self.gl.matches(ln.source, kind_of(ln))):
                 continue
             if disagree and not (ln.warnings and ln.kind in ("machine", "redone")):
                 continue

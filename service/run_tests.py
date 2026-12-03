@@ -1794,6 +1794,20 @@ class Workshop(unittest.TestCase):
             text, checks = pipeline.translate(m, gl, "勉強も忍務もがんばりましょう。", "home", "")
             self.assertEqual((len(m.calls), checks["warnings"]), (1, ["glossary: 忍務 should be 'Mission'"]))
 
+    def test_file_only_dialogue_is_not_held_to_stat_terms(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            TM(d / "tm.sqlite").close()
+            ws, restore = _workshop_env(d, ready_pairs=[("午前中、うちのクラスで<br>体力測定があったんですけど……。",
+                                                         "This morning, we had a physical fitness test in my class..."),
+                                                        ("体力上昇", "Stamina up")],
+                                        glossary="ja\ten\tkind\n体力\tHP\tstat\n")
+            try:
+                ws.load()
+                self.assertEqual([ln.source for ln in ws.find(disagree=True)], ["体力上昇"])   # a label, not dialogue
+            finally:
+                restore()
+
     def test_read_pairs_keeps_lines_without_translation(self):
         from tlsvc import workshop
         with tempfile.TemporaryDirectory() as d:
