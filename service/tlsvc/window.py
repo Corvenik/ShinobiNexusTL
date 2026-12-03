@@ -7,10 +7,14 @@ While a session runs and the option is on:
     is asked to render at that size, through its own resolution call (the hook calls
     UnityEngine.Screen.SetResolution on the game's main thread), so the picture and the interface
     are drawn at the new size instead of being stretched;
-  - maximizing (the button, or a double-click on the title bar) makes the window the largest size of
-    that shape that fits the screen, centered; maximizing again puts back the size and place it had;
-  - F11, while the game is the window in front, switches to the game engine's own borderless full
-    screen (FullScreenMode.FullScreenWindow) at the monitor's resolution, and back to the window.
+  - maximizing is Windows' own (the button, a double-click on the title bar, Win+Up, a snap to the top
+    edge; restoring the same ways): the game renders at the maximized window's size (it's a phone
+    game: it lays itself out for wider screens), and back at the restored size;
+  - F11, while the game is the window in front, makes it a borderless window over the whole monitor,
+    and back. The game stays a window: the engine's own full screen minimizes itself whenever the
+    player switches to another window (Alt+Tab), this one stays on screen.
+The engine centres its window on the monitor when it changes resolution: the window is kept where
+Windows (or the player) put it.
 With the option off, nothing here runs and the window behaves as the game made it.
 """
 import ctypes
@@ -49,10 +53,25 @@ class MONITORINFO(ctypes.Structure):
 user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(MONITORINFO)]
 user32.GetMonitorInfoW.restype = wt.BOOL
 
+
+class WINDOWPLACEMENT(ctypes.Structure):
+    _fields_ = [("length", wt.UINT), ("flags", wt.UINT), ("showCmd", wt.UINT), ("ptMinPosition", wt.POINT),
+                ("ptMaxPosition", wt.POINT), ("rcNormalPosition", wt.RECT)]
+
+
+user32.GetWindowPlacement.argtypes = [wt.HWND, ctypes.POINTER(WINDOWPLACEMENT)]
+user32.GetWindowPlacement.restype = wt.BOOL
+user32.SetWindowPlacement.argtypes = [wt.HWND, ctypes.POINTER(WINDOWPLACEMENT)]
+user32.SetWindowPlacement.restype = wt.BOOL
+user32.IsIconic.argtypes = [wt.HWND]
+user32.IsIconic.restype = wt.BOOL
+
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_THICKFRAME, WS_MAXIMIZEBOX, WS_CAPTION = 0x00040000, 0x00010000, 0x00C00000
+WS_SYSMENU, WS_MINIMIZEBOX = 0x00080000, 0x00020000
+FRAME = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX   # off in our full screen
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED = 0x1, 0x2, 0x4, 0x10, 0x20
-SW_RESTORE = 9
+SW_RESTORE, SW_SHOWMAXIMIZED = 9, 3
 MONITOR_DEFAULTTONEAREST = 2
 VK_LBUTTON, VK_F11 = 0x01, 0x7A
 MIN_W = 640
@@ -119,14 +138,46 @@ def fitted(size, before, aspect):
     return w, round(w / aspect)
 
 
-def largest(space, aspect):
-    """The largest client size of this shape that fits in `space` (width, height)."""
-    w = max(MIN_W, min(space[0], int(space[1] * aspect)))
+def shape(size):
+    """The game's aspect ratio, from the size it starts at: its own 16:9 (1280x720, sometimes a pixel
+    off), unless that size isn't near it (it reopened at a remembered maximized size): then 16:9."""
+    a = size[0] / size[1]
+    return a if abs(a / (16 / 9) - 1) < 0.02 else 16 / 9
+
+
+def fit_in(work, frame, aspect):
+    """The largest game area of this shape whose window fits the work area, and where that window
+    goes (centred): for a game that starts bigger than the screen (it remembers the size it closed
+    at, maximized or full screen)."""
+    wx, wy, ww, wh = work
+    fw, fh = frame
+    w = max(MIN_W, min(ww - fw, int((wh - fh) * aspect)))
     h = round(w / aspect)
-    if h > space[1] and w > MIN_W:      # rounding pushed it a pixel over
-        w = max(MIN_W, w - 1)
+    if h + fh > wh and w > MIN_W:      # rounding pushed it a pixel over
+        w -= 1
         h = round(w / aspect)
-    return w, h
+    return (w, h), (wx + (ww - w - fw) // 2, wy + max(0, (wh - h - fh) // 2))
+
+
+def covers(rect, work):
+    """Whether a window rect covers the whole work area: how Windows maximizes (the border hangs
+    over the edges). The engine's centring of a maximized window doesn't."""
+    x, y, w, h = rect
+    wx, wy, ww, wh = work
+    return x <= wx and y <= wy and x + w >= wx + ww and y + h >= wy + wh
+
+
+def window_rect(hwnd):
+    """(x, y, w, h) of the whole window; None if unknown."""
+    r = wt.RECT()
+    return _rect(r) if user32.GetWindowRect(hwnd, ctypes.byref(r)) else None
+
+
+def placement(hwnd):
+    """Windows' record of the window: shown normal or maximized, and its normal (restored) rect."""
+    wp = WINDOWPLACEMENT()
+    wp.length = ctypes.sizeof(WINDOWPLACEMENT)
+    return wp if user32.GetWindowPlacement(hwnd, ctypes.byref(wp)) else None
 
 
 class Resizer:
@@ -134,8 +185,9 @@ class Resizer:
         self.pid, self.post, self.emit = pid, post, emit
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="window-resize", daemon=True)
-        self._windowed = None     # the window's game-area size before full screen
-        self._unmax = None        # (size, (x, y)) before maximizing
+        self._max = None          # (window rect, size drawn at) while Windows has it maximized
+        self._borderless = None   # (style, placement) while in our full screen
+        self._place = None        # (size, (x, y), until): where the window goes once the game draws at size
 
     def start(self):
         self._thread.start()
@@ -143,46 +195,98 @@ class Resizer:
     def stop(self):
         self._stop.set()
 
-    def _resolution(self, size, mode="windowed"):
-        self.post({"type": "resolution", "width": size[0], "height": size[1], "mode": mode})
+    def _resolution(self, size):
+        self.post({"type": "resolution", "width": size[0], "height": size[1], "mode": "windowed"})
 
-    def _toggle_full_screen(self, hwnd, size, screen):
-        if full_screen(hwnd, screen):
-            back = self._windowed or (screen[2] * 2 // 3, screen[3] * 2 // 3)
-            self._resolution(back)
-            self.emit("log", f"Game back in a window ({back[0]}x{back[1]})")
-            return back
-        self._windowed = size
-        self._resolution(screen[2:], "fullscreen")
-        self.emit("log", f"Game full screen ({screen[2]}x{screen[3]}); F11 again for the window")
-        return None
+    def _keep_here(self, hwnd, size):
+        """The game is about to redraw at `size`: keep the window where it is (the engine would centre it)."""
+        r = window_rect(hwnd)
+        if r is not None:
+            self._place = (size, r[:2], time.monotonic() + SWITCH + 1.0)
 
-    def _maximize(self, hwnd, applied, aspect):
-        """The game-area size after a maximize click: the largest of the game's shape on this screen,
-        or, if it's that size already, the size it had before. The window is placed for it here."""
-        user32.ShowWindow(hwnd, SW_RESTORE)            # the game can't draw a maximized window: undo it
-        mon = monitor(hwnd)
-        r = wt.RECT()
-        if mon is None or not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+    def _keep_place(self, hwnd, size, now):
+        """Undo the engine's centring, once (the hook stops it; this is the fallback). Where the
+        window is, is the player's: while the game hasn't drawn at the new size yet, or the mouse
+        button is down (they're moving it), the place followed is theirs; only a jump on its own as
+        the game redraws is put back."""
+        want, (x, y), until = self._place
+        r = window_rect(hwnd)
+        if now > until or r is None:
+            self._place = None
+        elif size != want or user32.GetAsyncKeyState(VK_LBUTTON) < 0:
+            self._place = (want, r[:2], until)
+        elif r[:2] != (x, y):
+            user32.SetWindowPos(hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+            self._place = None
+
+    def _enter_full_screen(self, hwnd, screen):
+        """A borderless window over the whole monitor. Not the engine's full screen, which minimizes
+        itself when the player switches to another window."""
+        wp = placement(hwnd)
+        if user32.IsZoomed(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        style = user32.GetWindowLongPtrW(hwnd, GWL_STYLE)
+        self._borderless, self._max, self._place = (style, wp), None, None
+        user32.SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~FRAME)
+        x, y, w, h = screen
+        user32.SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_FRAMECHANGED)
+        self._resolution((w, h))
+        self.emit("log", f"Game full screen ({w}x{h}, borderless: it stays when you switch windows); "
+                         f"F11 again for the window")
+        return w, h
+
+    def _keep_full_screen(self, hwnd, screen):
+        style = user32.GetWindowLongPtrW(hwnd, GWL_STYLE)
+        if style & FRAME or window_rect(hwnd) != tuple(screen):
+            user32.SetWindowLongPtrW(hwnd, GWL_STYLE, style & ~FRAME)
+            x, y, w, h = screen
+            user32.SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+
+    def _leave_full_screen(self, hwnd, client_rect):
+        """Back to the window it was: its border, size and place, maximized or not."""
+        style, wp = self._borderless
+        self._borderless = None
+        user32.SetWindowLongPtrW(hwnd, GWL_STYLE, style)
+        user32.SetWindowPos(hwnd, None, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+        if wp is not None:
+            user32.SetWindowPlacement(hwnd, ctypes.byref(wp))
+        rect = client_rect(hwnd)
+        size = rect[2:] if rect else None
+        if size:
+            self._resolution(size)
+            if user32.IsZoomed(hwnd):
+                self._max = (window_rect(hwnd), size)
+            else:
+                self._keep_here(hwnd, size)
+            self.emit("log", f"Game back in a window ({size[0]}x{size[1]})")
+        return size
+
+    def _keep_maximized(self, hwnd, zoomed, size):
+        """While Windows has it maximized: kept where Windows put it (the hook stops the engine from
+        un-maximizing or moving it; this is the fallback), and followed when Windows itself moves it,
+        still maximized, to another monitor (Win+Shift+arrow): drawn at the size it has there.
+        None once it isn't maximized (the player restored it), else the size the game draws at."""
+        if not zoomed:
             return None
-        fw, fh = frame_size(hwnd)
-        work = mon[1]
-        best = largest((work[2] - fw, work[3] - fh), aspect)
-        if self._unmax is not None and abs(applied[0] - best[0]) <= 2:
-            target, (x, y) = self._unmax
-            self._unmax = None
-        else:
-            target = best
-            self._unmax = (applied, (r.left, r.top))
-            x = work[0] + (work[2] - target[0] - fw) // 2
-            y = work[1] + (work[3] - target[1] - fh) // 2
-        user32.SetWindowPos(hwnd, None, x, y, target[0] + fw, target[1] + fh, SWP_NOZORDER | SWP_NOACTIVATE)
-        return target
+        rect, drawn = self._max
+        now_rect = window_rect(hwnd)
+        if rect is None or now_rect is None or now_rect == rect:
+            return drawn
+        mon = monitor(hwnd)
+        if mon is not None and covers(now_rect, mon[1]):       # Windows' maximize, on another monitor
+            self._max = (now_rect, size)
+            if size != drawn:
+                self._resolution(size)
+                self.emit("log", f"Game window maximized ({size[0]}x{size[1]})")
+            return size
+        user32.SetWindowPos(hwnd, None, *rect, SWP_NOZORDER | SWP_NOACTIVATE)   # the engine moved it
+        return drawn
 
     def _run(self):
         from .ocr.capture import client_rect, find_game_window
         hwnd, aspect, applied, seen, since, asked_for = None, None, None, None, 0.0, None
-        f11_down, hold = False, 0.0
+        f11_down, hold, told = False, 0.0, None
         while not self._stop.wait(0.05):
             try:
                 f11 = user32.GetAsyncKeyState(VK_F11) < 0
@@ -191,39 +295,77 @@ class Resizer:
                     hwnd = find_game_window(self.pid)
                     if not hwnd:
                         continue
+                    if hwnd != told:                      # the hook keeps this window maximized
+                        self.post({"type": "window", "hwnd": int(hwnd)})
+                        told = hwnd
+                if user32.IsIconic(hwnd):                 # minimized: nothing to do until it's back
+                    continue
                 rect = client_rect(hwnd)
                 if rect is None:
                     continue
                 size, now = rect[2:], time.monotonic()
+                if self._place is not None:
+                    self._keep_place(hwnd, size, now)
                 mon = monitor(hwnd)
                 screen = mon[0] if mon else None
                 if pressed and aspect is not None and screen is not None and user32.GetForegroundWindow() == hwnd:
-                    back = self._toggle_full_screen(hwnd, size, screen)
-                    if back is not None:
+                    if self._borderless is not None:
+                        back = self._leave_full_screen(hwnd, client_rect)
+                    elif full_screen(hwnd, screen):       # the engine's own full screen (Alt+Enter)
+                        back = (screen[2] * 2 // 3, screen[3] * 2 // 3)
+                        self._resolution(back)
+                    else:
+                        back = self._enter_full_screen(hwnd, screen)
+                    if back:
                         applied = asked_for = back
-                    hold = now + SWITCH
+                    seen, since, hold = size, now, now + SWITCH
                     continue
+                if self._borderless is not None:
+                    if screen is not None:
+                        self._keep_full_screen(hwnd, screen)
+                    seen, since = size, now
+                    continue
+                zoomed = user32.IsZoomed(hwnd)
+                if self._max is not None:
+                    drawn = self._keep_maximized(hwnd, zoomed, size)
+                    if drawn is not None:
+                        applied = asked_for = drawn
+                        seen, since = size, now
+                        continue
+                    self._max = None                      # restored: handled below like a finished resize,
+                    seen, since = size, now - SETTLE      # at once (the engine would grow it back meanwhile)
                 if now < hold or full_screen(hwnd, screen):   # switching, or the engine's own full screen
                     seen, since = size, now
                     continue
                 style = user32.GetWindowLongPtrW(hwnd, GWL_STYLE)
                 if not style & WS_THICKFRAME or not style & WS_MAXIMIZEBOX:   # the game's fixed border
                     make_resizable(hwnd, size)
-                    if aspect is None:
-                        aspect = size[0] / size[1]
-                        self.emit("log", f"Game window can be resized and maximized, F11 for full screen "
-                                         f"(keeps its {size[0]}x{size[1]} shape)")
                     applied = seen = size                 # the game's area is unchanged: not a resize
                     since = now
+                    if aspect is None:
+                        aspect = shape(size)
+                        self.emit("log", f"Game window can be resized and maximized, F11 for full screen "
+                                         f"(keeps its {size[0]}x{size[1]} shape when dragged)")
+                        r, work = window_rect(hwnd), mon[1] if mon else None
+                        if r and work and (r[2] > work[2] or r[3] > work[3]):   # it reopened too big
+                            fw, fh = frame_size(hwnd)
+                            target, (x, y) = fit_in(work, (fw, fh), aspect)
+                            user32.SetWindowPos(hwnd, None, x, y, target[0] + fw, target[1] + fh,
+                                                SWP_NOZORDER | SWP_NOACTIVATE)
+                            self._place = (target, (x, y), now + SWITCH + 1.0)
+                            self._resolution(target)
+                            applied = asked_for = target
+                            hold = now + SWITCH
+                            self.emit("log", f"Game window fitted to the screen ({target[0]}x{target[1]})")
                     continue
                 if aspect is None:                        # it was resizable already
-                    aspect, applied = size[0] / size[1], size
-                if user32.IsZoomed(hwnd):
-                    target = self._maximize(hwnd, applied, aspect)
-                    if target is not None:
-                        applied = asked_for = target
-                        self._resolution(target)
-                    hold = now + SWITCH
+                    aspect, applied = shape(size), size
+                if zoomed:                                # maximized: the button, a double-click, Win+Up, a snap
+                    self._max = (window_rect(hwnd), size)
+                    applied = asked_for = size
+                    self._resolution(size)
+                    self.emit("log", f"Game window maximized ({size[0]}x{size[1]})")
+                    seen, since = size, now
                     continue
                 if size != seen:
                     seen, since = size, now
@@ -232,6 +374,7 @@ class Resizer:
                     continue
                 target = fitted(size, applied, aspect)
                 asked_for, applied = size, target         # the game resizes its window to this itself
+                self._keep_here(hwnd, target)
                 self._resolution(target)
             except Exception as e:     # never let window handling disturb the session
                 self.emit("log", f"window resize: {type(e).__name__}: {e}")

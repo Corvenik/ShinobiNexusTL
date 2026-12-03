@@ -1,3 +1,3 @@
 """Shinobi NEXUS Translator: translation memory, glossary, markup protection, providers,
 the in-game hook and the launcher app."""
-__version__ = "1.3.0"
+__version__ = "1.4.0"

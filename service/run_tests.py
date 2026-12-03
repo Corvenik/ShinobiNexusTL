@@ -1236,14 +1236,92 @@ class WindowShape(unittest.TestCase):
         self.assertEqual(fitted((1300, 1000), (1280, 720), 16 / 9), (1778, 1000))  # height dragged
         self.assertEqual(fitted((300, 200), (1280, 720), 16 / 9), (640, 360))      # never tiny
 
-    def test_maximized_size_keeps_the_shape_and_fits_the_screen(self):
-        from tlsvc.window import largest
-        self.assertEqual(largest((1906, 1009), 16 / 9), (1793, 1009))   # 1080p work area minus the frame
-        self.assertEqual(largest((2546, 1369), 16 / 9), (2433, 1369))   # 1440p
-        self.assertEqual(largest((1906, 2000), 16 / 9), (1906, 1072))   # a tall screen: width decides
-        for space in ((1906, 1009), (1366, 700), (3826, 2089)):
-            w, h = largest(space, 1280 / 721)
-            self.assertTrue(w <= space[0] and h <= space[1], (space, w, h))
+    def test_a_game_that_reopens_too_big_is_fitted(self):
+        # the game remembers the size it closed at: maximized (2560x1369) or full screen (2560x1440)
+        from tlsvc.window import fit_in, shape
+        self.assertEqual(fit_in((0, 0, 2560, 1392), (16, 39), 16 / 9), ((2405, 1353), (69, 0)))
+        self.assertEqual(fit_in((2560, 0, 1920, 1032), (16, 39), 16 / 9), ((1765, 993), (2629, 0)))
+        (w, h), _ = fit_in((0, 0, 1366, 728), (16, 39), 1280 / 721)
+        self.assertTrue(w + 16 <= 1366 and h + 39 <= 728, (w, h))
+        self.assertAlmostEqual(shape((1280, 721)), 1280 / 721)       # the game's own shape
+        self.assertEqual(shape((2560, 1369)), 16 / 9)                 # reopened maximized: not its shape
+
+    def test_maximized_stays_where_windows_put_it(self):
+        # 2026-12-03 (1440p, taskbar 48 px): the engine re-centres its window on the monitor when it
+        # changes resolution, pushing a maximized window 24 px under the taskbar; maximize is Windows'
+        # own now, and the window is held where Windows put it until the player restores it. Not
+        # maximized any more always means the player restored it (re-maximizing a window whose
+        # restored size was the maximized one left it stuck, unresizable)
+        from tlsvc import window
+        calls = []
+
+        class Fake:
+            def SetWindowPos(self, *a): calls.append(("pos", a[2:6]))
+            def SetWindowPlacement(self, h, wp): calls.append(("placement", wp._obj.showCmd))
+
+        posted = []
+        r = window.Resizer(1, posted.append, lambda *a: None)
+        r._max = ((-8, -8, 2576, 1408), (2560, 1369))
+        primary = ((0, 0, 2560, 1440), (0, 0, 2560, 1392))
+        second = ((2560, 0, 1920, 1080), (2560, 0, 1920, 1032))
+        real = window.user32, window.window_rect, window.monitor
+        try:
+            window.user32 = Fake()
+            window.monitor = lambda h: primary
+            window.window_rect = lambda h: (-8, 16, 2576, 1408)        # the engine centred it
+            self.assertEqual(r._keep_maximized(1, True, (2560, 1369)), (2560, 1369))
+            self.assertEqual(calls.pop(), ("pos", (-8, -8, 2576, 1408)))
+            self.assertIsNone(r._keep_maximized(1, False, (2560, 1369)))  # restored, even at that size
+            window.window_rect = lambda h: (300, 200, 1296, 759)
+            self.assertIsNone(r._keep_maximized(1, False, (1280, 720)))
+            self.assertEqual(calls, [])
+            # Win+Shift+Right: Windows moves it, still maximized, to the 1080p monitor: followed, drawn there
+            window.monitor = lambda h: second
+            window.window_rect = lambda h: (2552, -8, 1936, 1048)
+            self.assertEqual(r._keep_maximized(1, True, (1920, 1009)), (1920, 1009))
+            self.assertEqual(calls, [])
+            self.assertEqual(posted[-1], {"type": "resolution", "width": 1920, "height": 1009, "mode": "windowed"})
+            self.assertEqual(r._max, ((2552, -8, 1936, 1048), (1920, 1009)))
+        finally:
+            window.user32, window.window_rect, window.monitor = real
+
+    def test_moving_the_window_is_not_fought(self):
+        # 2026-12-03: "when im moving the window around it buggs locations sometimes": for 2.5 s after
+        # a resize the window was put back wherever it had been. Only the engine's centring as the game
+        # redraws is undone, once; a move with the mouse (button down) or before the redraw is the player's
+        from tlsvc import window
+        calls, button = [], [False]
+
+        class Fake:
+            def SetWindowPos(self, *a): calls.append(a[2:4])
+            def GetAsyncKeyState(self, vk): return -32768 if button[0] else 0
+
+        r = window.Resizer(1, lambda m: None, lambda *a: None)
+        real = window.user32, window.window_rect
+        at = [(400, 300, 1696, 993)]
+        try:
+            window.user32 = Fake()
+            window.window_rect = lambda h: at[0]
+            r._keep_here(1, (2000, 1125))
+            button[0], at[0] = True, (900, 200, 1696, 993)             # the player drags it before the redraw
+            r._keep_place(1, (1680, 954), 0.0)
+            button[0] = False
+            r._keep_place(1, (1680, 954), 0.1)
+            at[0] = (900, 200, 2016, 1164)                             # redrawn where they left it
+            r._keep_place(1, (2000, 1125), 0.2)
+            self.assertEqual(calls, [])
+            button[0], at[0] = True, (100, 50, 2016, 1164)             # and moved again with the mouse
+            r._keep_place(1, (2000, 1125), 0.3)
+            self.assertEqual(calls, [])
+            r._place = ((2000, 1125), (900, 200), 10.0)               # the engine's centring, mouse up
+            button[0], at[0] = False, (272, 114, 2016, 1164)
+            r._keep_place(1, (2000, 1125), 0.4)
+            self.assertEqual(calls, [(900, 200)])
+            self.assertIsNone(r._place)                                # once: then the window is the player's
+            at[0] = (500, 500, 2016, 1164)
+            self.assertIsNone(r._place)
+        finally:
+            window.user32, window.window_rect = real
 
 
 class BrWithOtherMarkup(unittest.TestCase):

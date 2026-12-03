@@ -7,6 +7,7 @@
 //                 {type:'disable'}  {type:'config', fit:bool, webviewArgs:string}
 //                 {type:'resolution', width, height, mode?:'fullscreen'}: the player resized, maximized
 //                 or full-screened the window (option)
+//                 {type:'window', hwnd}: the game's window, which the player may maximize (option)
 // agent -> host : {kind:'ready'|'hooked'|'hook-missing'|'miss'|'stats'|'error'|'disabled', ...}
 //
 // Android (the Google Play version, run inside the launcher app): there is no host. The launcher loads
@@ -36,6 +37,7 @@ let enabled = true;
 let fitEnabled = true;
 let setResolution = null;        // UnityEngine.Screen.SetResolution(int, int, FullScreenMode)
 let pendingResolution = null;    // [width, height, FullScreenMode], applied on the main thread
+let gameWindow = null;           // the game's window (HWND), once the launcher lets the player maximize it
 const fitters = {};              // kind -> function(obj, source): make a translated text fit its box
 let ga = null, api = null, cachedPtrOffset = -1;
 const kinds = {};                // kind -> {get: NativeFunction, getMi, set: NativeFunction, setMi, unityObject}
@@ -1074,6 +1076,55 @@ function installHooks() {
   log('ready', { dict: dict.size, kinds: Object.keys(kinds), cachedPtrOffset: cachedPtrOffset });
 }
 
+// ---------- a window like any window (option) ----------
+// The engine un-maximizes its own window (ShowWindow SW_RESTORE) when it isn't drawing at the
+// maximized size, and centres it on the monitor whenever its resolution changes: the player saw it
+// zoom in, out, and back in a moment later, 24 px under the taskbar, and a window they had moved jump
+// back to the middle. While the window is maximized those calls of the engine are made harmless;
+// otherwise the engine still resizes its window, but where it is. Only a window with its title bar:
+// the engine's own full screen (no title bar, or a frame change) is left to it. The player's own
+// maximize, restore and moves are Windows' and don't come through here. The engine's calls on the
+// window are logged (a few lines, only when the window changes; at most 20 a minute).
+let keeperOn = false;
+function keepWindow() {
+  if (keeperOn || !WINDOWS) return;
+  keeperOn = true;
+  const user32 = name => Module.getExportByName('user32.dll', name);
+  const isZoomed = new NativeFunction(user32('IsZoomed'), 'int', ['pointer']);
+  const getStyle = new NativeFunction(user32('GetWindowLongPtrW'), 'pointer', ['pointer', 'int']);
+  const engine = Process.findModuleByName('UnityPlayer.dll');
+  const fromEngine = ra => engine !== null && ra.compare(engine.base) >= 0 && ra.compare(engine.base.add(engine.size)) < 0;
+  const ours = h => gameWindow !== null && h.equals(gameWindow);
+  let lines = 0, minute = 0;
+  const note = data => {
+    const now = Date.now();
+    if (now - minute > 60000) { minute = now; lines = 0; }
+    if (lines++ < 20) log('window', data);
+  };
+  Interceptor.attach(user32('ShowWindow'), {
+    onEnter(a) {   // SW_SHOWNORMAL (1) / SW_RESTORE (9) -> SW_SHOWNA (8): shown as it is
+      if (!ours(a[0])) return;
+      const cmd = a[1].toInt32(), zoomed = isZoomed(a[0]) !== 0, kept = zoomed && (cmd === 1 || cmd === 9);
+      if (kept) a[1] = ptr(8);
+      note({ call: 'ShowWindow', cmd: cmd, maximized: zoomed, engine: fromEngine(this.returnAddress), kept: kept });
+    },
+  });
+  Interceptor.attach(user32('SetWindowPos'), {
+    onEnter(a) {
+      if (!ours(a[0])) return;
+      const flags = a[6].toInt32(), zoomed = isZoomed(a[0]) !== 0, byEngine = fromEngine(this.returnAddress);
+      const titled = (getStyle(a[0], -16).toInt32() & 0xC00000) === 0xC00000;   // GWL_STYLE & WS_CAPTION
+      let add = 0;
+      if (zoomed) add = 0x3;                                                   // + SWP_NOSIZE | SWP_NOMOVE
+      else if (byEngine && titled && !(flags & 0x20)) add = 0x2;              // + SWP_NOMOVE (no frame change)
+      if (add) a[6] = ptr(flags | add);
+      note({ call: 'SetWindowPos', x: a[2].toInt32(), y: a[3].toInt32(), w: a[4].toInt32(), h: a[5].toInt32(),
+             flags: flags, maximized: zoomed, engine: byEngine, kept: add === 0x3 ? 'place and size' : add ? 'place' : false });
+    },
+  });
+  log('window', { keepMaximized: true });
+}
+
 // ---------- host messages ----------
 function onMessage(msg) {
   try {
@@ -1098,6 +1149,8 @@ function onMessage(msg) {
       // FullScreenMode: 1 = FullScreenWindow (the engine's borderless full screen), 3 = Windowed
       const w = msg.width | 0, h = msg.height | 0, mode = msg.mode === 'fullscreen' ? 1 : 3;
       if (w >= 320 && h >= 180 && w <= 16384 && h <= 16384) pendingResolution = [w, h, mode];
+    } else if (msg.type === 'window') {
+      if (WINDOWS && msg.hwnd) { gameWindow = ptr(msg.hwnd); keepWindow(); }
     } else if (msg.type === 'disable') {
       disable('requested by launcher');
     }

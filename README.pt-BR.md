@@ -73,9 +73,9 @@ O app é em inglês: os nomes de botões e opções aparecem aqui como estão ne
   (46 MB) é baixado na primeira vez que você joga. Para escondê-lo por um momento: ícone da
   bandeja → **Show translations of pictures**.
 - **Janela redimensionável e tela cheia:** em **Game**, marque *Let me resize and maximize the game
-  window*. Aí dá para arrastar a borda, usar o botão de maximizar ou apertar **F11** para tela cheia
-  (F11 de novo volta para a janela). A janela mantém o formato do jogo, e o jogo é redesenhado no
-  novo tamanho.
+  window*. Aí dá para arrastar a borda (a janela mantém o formato do jogo), maximizar como qualquer
+  janela ou apertar **F11** para tela cheia sem bordas, que continua na tela quando você dá Alt+Tab
+  (F11 de novo volta para a janela). O jogo é redesenhado no novo tamanho.
 - **Não é traduzido:** a voz.
 
 ## Arquivos de tradução

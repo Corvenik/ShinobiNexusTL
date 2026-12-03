@@ -225,6 +225,17 @@ class Controller:
                     elif kind == "resolution":
                         self.emit("log", f"Game drawn at {p.get('width')}x{p.get('height')}"
                                          + (" (full screen)" if p.get("fullscreen") else ""))
+                    elif kind == "window" and p.get("call"):     # the engine's own calls on its window
+                        kept = p.get("kept")
+                        self.emit("log", f"Game window: {'the engine' if p.get('engine') else 'other code'} "
+                                         + (f"ShowWindow {p.get('cmd')}" if p["call"] == "ShowWindow" else
+                                            f"SetWindowPos {p.get('x')},{p.get('y')} {p.get('w')}x{p.get('h')} "
+                                            f"flags 0x{int(p.get('flags') or 0):x}")
+                                         + (" (maximized)" if p.get("maximized") else "")
+                                         + (f", kept its {kept}" if isinstance(kept, str) else
+                                            ", kept maximized" if kept else ""))
+                    elif kind == "window":
+                        self.emit("log", "Game window: maximizes like any window")
                     elif kind == "detached":
                         self.emit("log", f"hook detached: {p.get('reason')}")
 
