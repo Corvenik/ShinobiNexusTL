@@ -92,12 +92,27 @@ def _first_unpaired_close(s: str):
     return None
 
 
+_BREAK_SPACED = re.compile(f"{_SP}(?:<br>|\\n)|(?:<br>|\\n){_SP}")
+_AROUND_BREAK = re.compile(f"{_SP}*(<br>|\\n){_SP}*")
+_ELLIPSIS_GAP = re.compile(r"(\.\.\.|…)[ 　]+(?=[!?])|(?<=\.\.\.)[ 　]+\.(?!\.)")
+
+
+def tidy_breaks(source: str, text: str) -> str:
+    """No space at either side of a line break the Japanese has none around ("but <br> I" starts
+    the next line with a space in the game), and "... !" / "... ." from 「……！」「……。」 closed up."""
+    if not _BREAK_SPACED.search(source):
+        text = _AROUND_BREAK.sub(r"\1", text)
+    if "…" in source:
+        text = _ELLIPSIS_GAP.sub(lambda m: m.group(1) or "", text)
+    return text
+
+
 def polish(source: str, text: str) -> str:
     """A machine translation as the game should show it: highlights on their numbers, no double
-    spaces around tags."""
+    spaces around tags or line breaks."""
     if not text:
         return text
-    out = tidy_spaces(fix_highlights(source, text))
+    out = tidy_breaks(source, tidy_spaces(fix_highlights(source, text)))
     return out.strip(" 　") if source == source.strip(" 　") else out
 
 

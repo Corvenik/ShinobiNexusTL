@@ -13,7 +13,9 @@ matches in 「響、嘉神」 but not in 影響 ("influence"); followed by kana,
 form of address (響は, 祈ちゃん), not as a word of its own (響く "to echo", 祈り "a prayer"). Names of
 two kanji only match where no kanji comes right before them: a costume or item name is the
 character's name followed by the item (閃光水着…, 閃光忍装束), but 大閃光 is not Senko. Names in
-katakana don't match inside a longer katakana word (サラ is not in サラサラ, "silky")."""
+katakana don't match inside a longer katakana word (サラ is not in サラサラ, "silky"), and neither
+does any katakana term (スパ is not in スパイ). Other one-kanji terms don't match right after a
+kanji (銭 is in 銭忍務 but not in 金銭 "money"; 毒 is not in 解毒 "antidote")."""
 import hashlib
 import re
 from dataclasses import dataclass
@@ -126,6 +128,11 @@ class Glossary:
                          if _standalone(covered, m.start(), m.start() + len(t.ja))]
                 if not spots:
                     continue
+            elif len(t.ja) == 1 and _KANJI.match(t.ja):
+                # a one-kanji word isn't that word right after another kanji (銭 is not in 金銭 "money")
+                if all(m.start() and _KANJI.match(covered[m.start() - 1])
+                       for m in re.finditer(re.escape(t.ja), covered)):
+                    continue
             found.append(t)
             covered = covered.replace(t.ja, "\0" * len(t.ja))  # don't double-count substrings
         return found
@@ -133,10 +140,21 @@ class Glossary:
     @staticmethod
     def check(output: str, matched, lang: str = "en"):
         """Warnings for terms whose form for `lang` is missing from the output (terms without a
-        form for that language aren't checked). Plurals count: Missions, Missões, Almas Shinovi."""
+        form for that language aren't checked; a name keeps its English spelling in Latin-script
+        languages, as exact() uses it). Plurals count: Missions, Missões, Almas Shinovi."""
         low = output.lower()
-        return [f"glossary: {t.ja} should be '{t.form(lang)}'" for t in matched
-                if t.form(lang) and not _uses(low, t.form(lang).lower(), lang)]
+        out = []
+        for t in matched:
+            form = t.form(lang) or (t.en if t.kind == "name" and lang in LATIN else None)
+            if not form:
+                continue
+            if t.kind == "name":   # a whole word: "Hirano" is not "Hira"
+                used = re.search(r"(?<![^\W\d_])" + re.escape(form.lower()) + r"(?![^\W\d_])", low)
+            else:
+                used = _uses(low, form.lower(), lang)
+            if not used:
+                out.append(f"glossary: {t.ja} should be '{form}'")
+        return out
 
 
 def _uses(text: str, form: str, lang: str) -> bool:

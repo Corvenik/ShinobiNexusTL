@@ -72,8 +72,10 @@ O app é em inglês: os nomes de botões e opções aparecem aqui como estão ne
   enquanto as notícias estão abertas. Ligue ou desligue em **Text in pictures**; o leitor de texto
   (46 MB) é baixado na primeira vez que você joga. Para escondê-lo por um momento: ícone da
   bandeja → **Show translations of pictures**.
-- **Janela redimensionável:** em **Game**, marque *Let me resize the game window*. A janela mantém o
-  formato do jogo, e o jogo é redesenhado no novo tamanho.
+- **Janela redimensionável e tela cheia:** em **Game**, marque *Let me resize and maximize the game
+  window*. Aí dá para arrastar a borda, usar o botão de maximizar ou apertar **F11** para tela cheia
+  (F11 de novo volta para a janela). A janela mantém o formato do jogo, e o jogo é redesenhado no
+  novo tamanho.
 - **Não é traduzido:** a voz.
 
 ## Arquivos de tradução

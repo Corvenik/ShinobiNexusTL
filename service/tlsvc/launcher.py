@@ -223,7 +223,8 @@ class Controller:
                     elif kind in ("hooked", "hook-missing"):
                         self.emit("log", f"{kind}: {p.get('label')}")
                     elif kind == "resolution":
-                        self.emit("log", f"Game window resized to {p.get('width')}x{p.get('height')}")
+                        self.emit("log", f"Game drawn at {p.get('width')}x{p.get('height')}"
+                                         + (" (full screen)" if p.get("fullscreen") else ""))
                     elif kind == "detached":
                         self.emit("log", f"hook detached: {p.get('reason')}")
 

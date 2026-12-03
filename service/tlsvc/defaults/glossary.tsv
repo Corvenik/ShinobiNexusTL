@@ -137,6 +137,16 @@ ja	en	kind	note	source	pt-BR
 状態異常	status ailment	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	efeito negativo
 速度	Speed	label	the stat on its own (filters, panels)	project choice 2026-12-03	Velocidade
 状態異常	Status Ailment	label	the word on its own (headings, filters)	project choice 2026-12-03	Efeito Negativo
+万能結晶	Omni Crystal	term	stands in for any card's crystals	project choice 2026-12-03	Cristal Versátil
+結晶の欠片	Crystal Shard	term		project choice 2026-12-03	Fragmento de Cristal
+シノビ結晶	Shinovi Crystal	term		project choice 2026-12-03	Cristal Shinovi
+有償忍魂	Paid Shinovi Soul	currency	bought with money	project choice 2026-12-03	Alma Shinovi Paga
+無償忍魂	Free Shinovi Soul	currency		project choice 2026-12-03	Alma Shinovi Gratuita
+忍会シール	Association Sticker	term	exchange currency	project choice 2026-12-03	Adesivo da Associação
+入浴枠	Bath Slot	term	Spa	project choice 2026-12-03	Slot de Banho
+Like	Like	term	the diorama Like feature (the game writes it in English)	project choice 2026-12-03	Like
+忍組合	Ninja Guild	term	the guild feature (the game also calls it ギルド)	project choice 2026-12-03	Guilda Ninja
+ギルド	Guild	term		project choice 2026-12-03	Guilda
 助っ人	Helper	term	a friend's Shinovi borrowed for a Mission (was Ally, Support, Helper)	project choice 2026-12-03	Ajudante
 限界突破	Limit Break	term	card upgrade (was Breakthrough, Limit Break)	project choice 2026-12-03	Superar Limite
 個別指導	Private Lesson	term	raises Affinity (was Private Tutoring, Individual Training)	project choice 2026-12-03	Aula Particular
@@ -175,3 +185,16 @@ ja	en	kind	note	source	pt-BR
 練習着	Training Wear	stat	outfit (蛇女練習着 = Hebijo Training Wear)	project choice 2026-12-03	Roupa de Treino
 制服	Uniform	stat	outfit (天翔制服 = Tensho Uniform)	project choice 2026-12-03	Uniforme
 髪型	Hairstyle	stat	dressing room	project choice 2026-12-03	Penteado
+地脈	Ley Line	term	Challenge field effect (地脈詳細 = Ley Line Details)	project choice 2026-12-03	Linha Ley
+お守り	Charm	item	drops that boost a Shinovi (お守り一覧 = Charm List; was Amulet, Talisman)	project choice 2026-12-03	Amuleto
+教本	Manual	item	Shinovi Boost material (was Textbook)	project choice 2026-12-03	Manual
+金床	Anvil	item	Weapon Mastery material	project choice 2026-12-03	Bigorna
+修行書	Training Book	item	raises a Shinovi's level	project choice 2026-12-03	Livro de Treino
+開運ボーナス	Fortune Bonus	term	raises the Charm drop rate	project choice 2026-12-03	Bônus de Sorte
+連閃	Combo	term	builds up with consecutive attacks (最大連閃 = Max Combo)	project choice 2026-12-03	Combo
+ブレイク	Break	term	an enemy whose Guard is gone (ブレイク回数 = Break Count)	project choice 2026-12-03	Break
+ガード	Guard	term	the enemy's damage shield, chipped away by weaknesses	project choice 2026-12-03	Guarda
+雪不帰	Fubuki	name	runs the Shinobi Master tournament (was "Yukifukki", "Yukikegare", "Senpaku"…)	Senran Kagura wiki (Fubuki); Shinobi Master New Link	
+こももん	Komomon	name	Kagami's nickname for Komomo (胡桃): こももん先輩 = Komomon-senpai	project choice 2026-12-03	
+なーぎー	Nagii	name	Kagami's nickname for Nagi (凪): なーぎー先輩 = Nagii-senpai	project choice 2026-12-03	
+ひーら	Hira	name	Kira's and Senko's nickname for Hirasaka (比良坂); was also "Kira", "Hirano", "Hiraga"…	project choice 2026-12-03	

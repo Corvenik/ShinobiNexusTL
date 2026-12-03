@@ -66,8 +66,9 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
   logos and the character screens' labels are left alone, and nothing is read while the news is
   open. Switch it under **Text in pictures**; the text reader (46 MB) downloads the first time you
   play. To hide it for a moment: tray icon → **Show translations of pictures**.
-- **Resizable window:** under **Game**, tick *Let me resize the game window*. It keeps the game's
-  shape, and the game redraws at the new size.
+- **Resizable window and full screen:** under **Game**, tick *Let me resize and maximize the game
+  window*. You can then drag the border, use the maximize button, or press **F11** for full screen
+  (F11 again goes back). The window keeps the game's shape, and the game redraws at the new size.
 - **Not translated:** voice.
 
 ## Translation files

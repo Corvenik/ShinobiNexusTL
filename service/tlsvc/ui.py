@@ -914,8 +914,8 @@ class Window(QMainWindow):
         self.close_cb.setChecked(bool(self.s.get("close_with_game", True)))
         self.close_cb.toggled.connect(lambda v: self.set_setting("close_with_game", bool(v)))
         lay.addWidget(self.close_cb)
-        self.resize_cb = QCheckBox("Let me resize the game window (it keeps its shape, and the game redraws at "
-                                   "the new size)")
+        self.resize_cb = QCheckBox("Let me resize and maximize the game window, and press F11 for full screen "
+                                   "(it keeps its shape, and the game redraws at the new size)")
         self.resize_cb.setChecked(bool(self.s.get("resizable_window", False)))
         self.resize_cb.toggled.connect(lambda v: self.set_setting("resizable_window", bool(v)))
         lay.addWidget(self.resize_cb)

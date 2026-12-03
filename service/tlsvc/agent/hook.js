@@ -5,7 +5,8 @@
 //
 // host -> agent : {type:'dict', entries:[[src,en],...]}  {type:'tr', source, translation}
 //                 {type:'disable'}  {type:'config', fit:bool, webviewArgs:string}
-//                 {type:'resolution', width, height}: the player resized the window (option)
+//                 {type:'resolution', width, height, mode?:'fullscreen'}: the player resized, maximized
+//                 or full-screened the window (option)
 // agent -> host : {kind:'ready'|'hooked'|'hook-missing'|'miss'|'stats'|'error'|'disabled', ...}
 //
 // Android (the Google Play version, run inside the launcher app): there is no host. The launcher loads
@@ -34,7 +35,7 @@ const stats = { hit: 0, miss: 0, applied: 0, errors: 0, fitted: 0, narrowed: 0, 
 let enabled = true;
 let fitEnabled = true;
 let setResolution = null;        // UnityEngine.Screen.SetResolution(int, int, FullScreenMode)
-let pendingResolution = null;    // [width, height], applied on the main thread
+let pendingResolution = null;    // [width, height, FullScreenMode], applied on the main thread
 const fitters = {};              // kind -> function(obj, source): make a translated text fit its box
 let ga = null, api = null, cachedPtrOffset = -1;
 const kinds = {};                // kind -> {get: NativeFunction, getMi, set: NativeFunction, setMi, unityObject}
@@ -1050,7 +1051,7 @@ function installHooks() {
                             ['System.Int32', 'System.Int32', 'UnityEngine.FullScreenMode']);
     if (srMi !== null) {
       const f = new NativeFunction(codePtr(srMi), 'void', ['int', 'int', 'int', 'pointer']);
-      setResolution = (w, h) => f(w, h, 3 /* FullScreenMode.Windowed */, srMi);
+      setResolution = (w, h, mode) => f(w, h, mode, srMi);
     }
   } catch (e) { setResolution = null; }
 
@@ -1061,9 +1062,9 @@ function installHooks() {
       onEnter() {
         try { applyReady(); applyStoryReady(); } catch (e) { fail('tick', e); }
         if (pendingResolution !== null && setResolution !== null) {
-          const [w, h] = pendingResolution;
+          const [w, h, mode] = pendingResolution;
           pendingResolution = null;
-          try { setResolution(w, h); log('resolution', { width: w, height: h }); } catch (e) { fail('resolution', e); }
+          try { setResolution(w, h, mode); log('resolution', { width: w, height: h, fullscreen: mode === 1 }); } catch (e) { fail('resolution', e); }
         }
       },
     });
@@ -1094,8 +1095,9 @@ function onMessage(msg) {
         setEnv(Memory.allocUtf16String('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'), Memory.allocUtf16String(msg.webviewArgs));
       }
     } else if (msg.type === 'resolution') {
-      const w = msg.width | 0, h = msg.height | 0;
-      if (w >= 320 && h >= 180 && w <= 16384 && h <= 16384) pendingResolution = [w, h];
+      // FullScreenMode: 1 = FullScreenWindow (the engine's borderless full screen), 3 = Windowed
+      const w = msg.width | 0, h = msg.height | 0, mode = msg.mode === 'fullscreen' ? 1 : 3;
+      if (w >= 320 && h >= 180 && w <= 16384 && h <= 16384) pendingResolution = [w, h, mode];
     } else if (msg.type === 'disable') {
       disable('requested by launcher');
     }

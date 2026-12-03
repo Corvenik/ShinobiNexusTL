@@ -1236,6 +1236,15 @@ class WindowShape(unittest.TestCase):
         self.assertEqual(fitted((1300, 1000), (1280, 720), 16 / 9), (1778, 1000))  # height dragged
         self.assertEqual(fitted((300, 200), (1280, 720), 16 / 9), (640, 360))      # never tiny
 
+    def test_maximized_size_keeps_the_shape_and_fits_the_screen(self):
+        from tlsvc.window import largest
+        self.assertEqual(largest((1906, 1009), 16 / 9), (1793, 1009))   # 1080p work area minus the frame
+        self.assertEqual(largest((2546, 1369), 16 / 9), (2433, 1369))   # 1440p
+        self.assertEqual(largest((1906, 2000), 16 / 9), (1906, 1072))   # a tall screen: width decides
+        for space in ((1906, 1009), (1366, 700), (3826, 2089)):
+            w, h = largest(space, 1280 / 721)
+            self.assertTrue(w <= space[0] and h <= space[1], (space, w, h))
+
 
 class BrWithOtherMarkup(unittest.TestCase):
     def test_skill_description_retried_with_line_breaks(self):
@@ -1388,6 +1397,27 @@ class GlossaryNames(unittest.TestCase):
             self.assertEqual(g.matches("大閃光が走った"), [])
             self.assertEqual(g.matches("響子と話す"), [])                       # one kanji: on its own only
 
+    def test_name_check_whole_word_and_every_latin_language(self):
+        # 2026-12-03: the ready-made Portuguese had 久遠 as "Senko"/"Kuuou" and ひーら as "Hirano" — names
+        # keep their English spelling in Latin-script languages, as a whole word
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "g.tsv"
+            p.write_text("ja\ten\tkind\tnote\tsource\tpt-BR\n久遠\tKuon\tname\t\t\t\nひーら\tHira\tname\t\t\t\n",
+                         encoding="utf-8")
+            g = Glossary(p)
+            t = g.matches("久遠先輩とひーら")
+        self.assertEqual(Glossary.check("A Kuon-senpai e a Hira", t, "pt-BR"), [])
+        self.assertEqual(len(Glossary.check("A Senko-senpai e a Hirano", t, "pt-BR")), 2)
+        self.assertEqual(len(Glossary.check("Kuuou-senpai and Hira's doll", t, "en")), 1)
+        self.assertEqual(Glossary.check("久遠先輩", t, "ja"), [])           # no Latin form to hold it to
+
+    def test_shipped_nicknames_and_fubuki(self):
+        from tlsvc.paths import DEFAULTS
+        g = Glossary(DEFAULTS / "glossary.tsv")
+        self.assertEqual({t.en for t in g.matches("こももん先輩となーぎー先輩")}, {"Komomon", "Nagii"})
+        self.assertEqual([t.en for t in g.matches("ひーらは硬い水が好き")], ["Hira"])
+        self.assertEqual([t.en for t in g.matches("雪不帰様に出会った")], ["Fubuki"])
+
 
 class GlossaryLanguages(unittest.TestCase):
     def test_language_columns_in_prompt_and_check(self):
@@ -1426,6 +1456,9 @@ class GlossaryLanguages(unittest.TestCase):
         self.assertEqual({t.en for t in g.matches("閃光<x1>月閃制服</x1>", "story")}, {"Senko", "Gessen"})  # stat: not in prose
         self.assertEqual([t.en for t in g.matches("スパイが忍スパに来た")], ["Shinovi Spa"])  # スパ inside スパイ isn't Spa
         self.assertEqual(g.exact("速度"), "Speed")            # the label wins over the sentence form
+        self.assertEqual([t.en for t in g.matches("金銭的価値を有する物")], [])        # 銭 isn't in 金銭
+        self.assertEqual({t.en for t in g.matches("銭忍務 上級")}, {"Coin", "Mission"})
+        self.assertEqual([t.en for t in g.matches("敵単体に毒を付与")], ["Poison"])
         self.assertEqual([t.en for t in g.matches("忍結界を張る")], ["Shinovi Barrier"])
         self.assertEqual([t.en for t in g.matches("選抜メンバー")], ["Elite"])
         self.assertFalse(any("Shinobi" in t.en for t in g.terms if t.kind != "title"))
@@ -1759,6 +1792,18 @@ class Workshop(unittest.TestCase):
         self.assertEqual(polish('閃スタイルの物攻を<style="OR_01">{0}％</style>アップ',
                                 'Increases <style="OR_01">Physical Attack by {0}% </style>'),
                          'Increases Physical Attack by <style="OR_01">{0}%</style>')
+
+    def test_no_space_around_line_breaks(self):
+        from tlsvc.protect import polish
+        self.assertEqual(polish("……もういいですか？<br>集中したいので。", "...Are you done? <br> I want to focus."),
+                         "...Are you done?<br>I want to focus.")
+        self.assertEqual(polish("行くぞ\n早く", "Let's go \n hurry"), "Let's go\nhurry")
+        self.assertEqual(polish("……！　さすが先生ですね！", "... ! As expected of Sensei!"), "...! As expected of Sensei!")
+        self.assertEqual(polish("……あ、せ、先生……。<br>ど、ども……。", "...Ah, S-Sensei... .<br>H-hello..."),
+                         "...Ah, S-Sensei...<br>H-hello...")
+        # the Japanese indents after its break: kept
+        self.assertEqual(polish("一行目<br>　二行目", "Line one<br> line two"), "Line one<br> line two")
+        self.assertEqual(polish("待って……", "Wait... ... no"), "Wait... ... no")
 
     def test_hand_edits_keep_placeholders(self):
         from tlsvc.workshop import edit_problems
