@@ -1817,6 +1817,61 @@ class Workshop(unittest.TestCase):
                                                       [("決定", ""), ("閉じる", "Fechar")]))
 
 
+class HookNativeCode(unittest.TestCase):
+    def test_ownership_table_survives_full_rows(self):
+        """The hook's C code (CModule) in a throwaway process: more components than a row holds
+        must replace entries, not fault (a CModule's static variables are read-only on Windows:
+        'victim++' faulted and switched translation off after a few minutes of play)."""
+        import re
+        import subprocess
+        import time
+        try:
+            import frida
+        except ImportError:
+            self.skipTest("frida not installed")
+        hook = (Path(__file__).resolve().parent / "tlsvc" / "agent" / "hook.js").read_text(encoding="utf-8")
+        slots = int(re.search(r"const OWN_SLOTS = (\d+);", hook).group(1))
+        src = re.search(r"const OWN_C = `(.*?)`;", hook, re.S).group(1).replace("${OWN_SLOTS}", str(slots))
+        js = """
+        const table = Memory.alloc(%d * 3 * Process.pointerSize);
+        const flags = { active: Memory.alloc(4), passthrough: Memory.alloc(4), victim: Memory.alloc(4) };
+        flags.active.writeS32(1);
+        const cm = new CModule(%s, { table: table, active: flags.active, passthrough: flags.passthrough,
+                                     victim: flags.victim });
+        const own = new NativeFunction(cm.sntl_own, 'void', ['pointer', 'pointer', 'pointer']);
+        let error = null;
+        try {
+          // 20 components in the same row (8 ways): 12 replacements
+          for (let i = 0; i < 20; i++) own(ptr(0x1000 + i * %d * 16), ptr(0x10 + i), ptr(0x20 + i));
+        } catch (e) { error = String(e); }
+        send({ error: error, victim: flags.victim.readU32(), last: table.add(0).readPointer().toString() });
+        """ % (slots, json_quote(src), slots)
+        target = subprocess.Popen(["ping", "-n", "20", "127.0.0.1"], stdout=subprocess.DEVNULL)
+        try:
+            time.sleep(0.3)
+            session = frida.attach(target.pid)
+            got = []
+            script = session.create_script(js)
+            script.on("message", lambda m, d: got.append(m.get("payload", m)))
+            script.load()
+            for _ in range(50):
+                if got:
+                    break
+                time.sleep(0.05)
+            script.unload()
+            session.detach()
+        finally:
+            target.kill()
+            target.wait()
+        self.assertEqual(got[0]["error"], None)
+        self.assertEqual(got[0]["victim"], 12)
+
+
+def json_quote(s):
+    import json
+    return json.dumps(s)
+
+
 def _bundle(objects):
     """A minimal Unity asset bundle (UnityFS, LZ4) holding one serialized file (format 22) with these
     objects: (class_id, [(field type, field name)], [field values]); fields are strings or ints."""

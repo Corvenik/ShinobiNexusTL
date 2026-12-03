@@ -633,11 +633,13 @@ typedef struct { gpointer volatile comp; gpointer volatile tr; gpointer volatile
 extern Entry table[];
 extern volatile gint active;
 extern volatile gint passthrough;
+/* every variable this code writes is handed in from outside: a CModule's own static variables
+   are read-only on Windows (writing one faults), which once switched translation off */
+extern volatile guint victim;
 #define SLOTS ${OWN_SLOTS}
 #define WAYS 8
 
 typedef struct { gpointer self; } State;
-static guint victim;
 
 static guint slot_of (gpointer p) { return (guint) ((((guint64) p) >> 4) & (SLOTS - 1)); }
 
@@ -684,14 +686,18 @@ void sntl_own (gpointer comp, gpointer tr, gpointer src) {
     if (e->comp == comp) { slot = e; break; }
     if (slot == NULL && e->comp == NULL) slot = e;
   }
-  if (slot == NULL) slot = &table[(h + (victim++ % WAYS)) & (SLOTS - 1)];
+  if (slot == NULL) {         /* all ways taken (components that were destroyed stay listed): replace one */
+    guint v = victim;
+    victim = v + 1;
+    slot = &table[(h + (v % WAYS)) & (SLOTS - 1)];
+  }
   slot->comp = NULL;          /* readers on other threads never see a half-written entry */
   slot->tr = tr;
   slot->src = src;
   slot->comp = comp;
 }
 `;
-const ownership = { own: null, table: null, active: null, passthrough: null, kinds: new Set() };
+const ownership = { own: null, table: null, active: null, passthrough: null, victim: null, kinds: new Set() };
 
 function bindOwnership(kind) {
   const k = kinds[kind];
@@ -701,8 +707,10 @@ function bindOwnership(kind) {
       ownership.table = Memory.alloc(OWN_SLOTS * 3 * Process.pointerSize);
       ownership.active = Memory.alloc(4);
       ownership.passthrough = Memory.alloc(4);
+      ownership.victim = Memory.alloc(4);
       ownership.active.writeS32(1);
-      ownership.cm = new CModule(OWN_C, { table: ownership.table, active: ownership.active, passthrough: ownership.passthrough });
+      ownership.cm = new CModule(OWN_C, { table: ownership.table, active: ownership.active,
+                                          passthrough: ownership.passthrough, victim: ownership.victim });
       ownership.own = new NativeFunction(ownership.cm.sntl_own, 'void', ['pointer', 'pointer', 'pointer']);
     }
     Interceptor.attach(codePtr(k.getMi), ownership.cm);
@@ -713,10 +721,18 @@ function bindOwnership(kind) {
   }
 }
 
-// the component now shows `tr` (an English string object) for the game's `source`
+// the component now shows `tr` (an English string object) for the game's `source`. If this ever
+// fails, only this feature stops (the game reads the English back, as before 1.3.0): never the
+// translation itself.
 function own(kind, obj, source, tr) {
   if (ownership.own === null || !ownership.kinds.has(kind)) return;
-  try { ownership.own(obj, tr, strObj(source)); } catch (e) { fail('own', e); }
+  try {
+    ownership.own(obj, tr, strObj(source));
+  } catch (e) {
+    ownership.own = null;
+    ownership.active.writeS32(0);
+    log('error', { where: 'own (turned off; translation continues)', message: String(e && e.stack || e) });
+  }
 }
 
 // the component's real text (the hook's own reads must see what's on screen)

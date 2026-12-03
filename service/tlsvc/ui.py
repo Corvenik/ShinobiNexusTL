@@ -1236,9 +1236,9 @@ class Window(QMainWindow):
             message = f"Screenshot saved: {out}"
         except Exception as e:
             message = f"Couldn't save a screenshot: {e}"
-        self.ctl.emit("log", message)
+        self.ctl.emit("log", message)      # no Windows notifications (the player's choice): log and tray tip only
         if self.tray is not None:
-            self.tray.showMessage(APP, message, QSystemTrayIcon.MessageIcon.Information, 4000)
+            self.tray.setToolTip(f"{APP}\n{message}")
 
     def toggle_image_translations(self, visible):
         if self.ocr is not None:
@@ -1453,10 +1453,8 @@ class Window(QMainWindow):
         if kind == "status":
             self.status.setText(str(p))
         elif kind == "error":
-            self.session_errors.append(str(p))
+            self.session_errors.append(str(p))       # shown in the window when the session ends
             self.status.setText(str(p))
-            if self.tray is not None and not self.isVisible():
-                self.tray.showMessage(APP, str(p), QSystemTrayIcon.MessageIcon.Warning, 6000)
         elif kind == "stats":
             self.status.setText(
                 f"On screen: {p.get('hit', 0):,} from dictionary · {p.get('applied', 0):,} translated live · "
