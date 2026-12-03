@@ -379,6 +379,12 @@ function bindLayout() {
   for (const k in L) if (L[k] === null) return null;
   L.rtClass = rt;
   L.compType = api.type_get_object(api.class_get_type(comp));
+  // optional: without it a layout group is known by its class name only
+  L.classParent = null;
+  const cp = Module.findExportByName(ga.name, 'il2cpp_class_get_parent');
+  if (cp !== null) {
+    try { L.classParent = new NativeFunction(cp, 'pointer', ['pointer']); } catch (e) { L.classParent = null; }
+  }
   return L;
 }
 
@@ -401,7 +407,7 @@ function layoutUp(L, t, b) {
   return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 }
 
-function componentNames(L, t) {
+function componentClasses(L, t) {
   const arr = L.comps(L.gameObject(t), L.compType);
   if (arr.isNull()) return [];
   const ps = Process.pointerSize;
@@ -409,9 +415,26 @@ function componentNames(L, t) {
   const out = [];
   for (let i = 0; i < n && i < 64; i++) {
     const c = arr.add(4 * ps + i * ps).readPointer();
-    if (!c.isNull()) out.push(api.class_get_name(api.object_get_class(c)).readUtf8String());
+    if (!c.isNull()) out.push(api.object_get_class(c));
   }
   return out;
+}
+
+function componentNames(L, t) {
+  return componentClasses(L, t).map((k) => api.class_get_name(k).readUtf8String());
+}
+
+// t places its children with a layout group (Vertical/Horizontal/GridLayoutGroup, or the game's own
+// kind of one: its base classes are checked where the game exports how to read them)
+function placesChildren(L, t) {
+  for (let k of componentClasses(L, t)) {
+    for (let depth = 0; depth < 8 && k !== null && !k.isNull(); depth++) {
+      const name = api.class_get_name(k).readUtf8String();
+      if (name === 'LayoutGroup' || (depth === 0 && /LayoutGroup$/.test(name))) return true;
+      k = L.classParent === null ? null : L.classParent(k);
+    }
+  }
+  return false;
 }
 
 // What limits a text in the game's layout, in the text's own units (like its preferred width):
@@ -421,6 +444,14 @@ function componentNames(L, t) {
 // Content near it: its siblings and their children, and its parent's (the next radio option is the
 // parent's sibling). Something on the same line counts wherever it's drawn; something taller only
 // when it's drawn after the text (on top of it); something around the whole text is its background.
+// What's inside a layer drawn over the whole text belongs to that layer, not to the text's line: the
+// Completed stamp of a step-up mission card is laid over the card as a state (in Japanese too), and
+// the hidden stamp still squeezed the mission text into the card's right half (2026-12-03).
+// A text placed by a layout group gets no covers: its text is set before the group places it (a
+// dialog that just opened), so it's measured where it was saved, and the Bulk Download dialog's own
+// frame seemed to cover the right half of its message (2026-12-03). Checked against every UI prefab
+// of the game, laid out as saved: these were the only texts that changed, with the gacha header's
+// 無償 label (placed by a layout group) getting the room the real layout gives it.
 function layoutLimits(L, obj, align) {
   const none = { room: FAR, left: 0, right: 0 };
   const t = L.transform(obj);
@@ -429,13 +460,16 @@ function layoutLimits(L, obj, align) {
   if (self === null || parent.isNull()) return none;
   const grows = componentNames(L, t).indexOf('ContentSizeFitter') >= 0;
   if (grows && componentNames(L, parent).indexOf('ScrollText') >= 0) return none;
+  let placed = false;
+  try { placed = placesChildren(L, parent); } catch (e) { placed = false; }
   const isRect = (x) => api.object_get_class(x).equals(L.rtClass);
+  const level = (b, me) => Math.min(b[3], me[3]) - Math.max(b[1], me[1]) >= 0.5 * (me[3] - me[1]);
+  const around = (b, me) => b[0] <= me[0] + 2 && b[2] >= me[2] - 2;
   let limR = FAR, limL = -FAR;           // where covering content starts (right) / ends (left)
   const consider = (b, me, after) => {
     if (b === null) return;
-    const overlap = Math.min(b[3], me[3]) - Math.max(b[1], me[1]);
-    if (overlap < 0.5 * (me[3] - me[1])) return;                       // not level with it
-    if (b[0] <= me[0] + 2 && b[2] >= me[2] - 2) return;                // around the whole text
+    if (!level(b, me)) return;                                         // not level with it
+    if (around(b, me)) return;                                         // around the whole text
     if (!after && b[3] - b[1] > 3 * (me[3] - me[1])) return;           // a panel behind it
     if (align & 1) {                               // left-aligned: whatever starts after its start
       if (b[0] > me[0] + 2) limR = Math.min(limR, b[0] - me[0]);
@@ -454,7 +488,9 @@ function layoutLimits(L, obj, align) {
       const c = L.child(space, i);
       if (c.equals(skip)) { after = true; continue; }
       if (!isRect(c)) continue;
-      consider(layoutBox(L, c), me, after);
+      const b = layoutBox(L, c);
+      consider(b, me, after);
+      if (after && b !== null && level(b, me) && around(b, me)) continue;   // a layer over the whole text
       const m = Math.min(L.count(c), 16);
       for (let j = 0; j < m; j++) consider(layoutUp(L, c, layoutBox(L, L.child(c, j))), me, after);
     }
@@ -473,7 +509,7 @@ function layoutLimits(L, obj, align) {
     if (pr[2] > 0.5) room = Math.min(room, (align & 1) ? pr[0] + pr[2] - self[0] : (align & 4) ? self[2] - pr[0] : FAR);
   }
   const out = { room: room >= FAR ? FAR : Math.max(room / sx, 1), left: 0, right: 0, width: w / sx };
-  if (!grows) {
+  if (!grows && !placed) {
     const right = limR >= FAR ? 0 : Math.max(0, w - limR + FIT_GAP);
     const left = limL <= -FAR ? 0 : Math.max(0, limL + FIT_GAP);
     if (left + right < 0.6 * w) { out.left = left / sx; out.right = right / sx; }   // else something's off
