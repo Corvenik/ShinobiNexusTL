@@ -37,6 +37,7 @@ CONTEXT_LABELS = {
     "web": "a paragraph of an in-game web page (news or gacha rates); markers stand for its links and formatting. {ref}",
     "image": "text read by OCR from an in-game picture (a button, banner or title); it may contain OCR mistakes. "
              "Keep it as short as the original",
+    "master": "game data: {ref}. Markers may stand for numbers the game fills in",
 }
 
 

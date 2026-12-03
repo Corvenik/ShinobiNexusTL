@@ -120,7 +120,8 @@ class Glossary:
         for t in self.terms:
             if t.kind == "label" or t.ja not in covered or (prose and t.kind == "stat"):
                 continue
-            if t.kind == "name" and (len(t.ja) <= 2 and _KANJI.match(t.ja[0]) or _katakana(t.ja)):
+            # a short kanji name, or any katakana term, must stand on its own (スパ is not in スパイ)
+            if t.kind == "name" and len(t.ja) <= 2 and _KANJI.match(t.ja[0]) or _katakana(t.ja):
                 spots = [m.start() for m in re.finditer(re.escape(t.ja), covered)
                          if _standalone(covered, m.start(), m.start() + len(t.ja))]
                 if not spots:

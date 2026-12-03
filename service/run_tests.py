@@ -770,7 +770,8 @@ class GlossaryExact(unittest.TestCase):
         self.assertEqual(g.exact("忍気"), "Energy")                             # the label wins for a whole text
         self.assertEqual(g.exact("紅姫", "pt-BR"), "Benihime")                   # names: same in Latin script
         self.assertIsNone(g.exact("紅姫", "ru"))
-        self.assertNotIn("物防", [t.ja for t in g.matches("物防を20%ダウン")])   # labels stay out of sentences
+        # the short label (P.DEF) stays out of sentences; the sentence form of the stat applies there
+        self.assertEqual([(t.kind, t.en) for t in g.matches("物防を20%ダウン")], [("stat", "physical defense")])
         self.assertIn("忍気", [t.ja for t in g.matches("忍気を回復する")])
 
         class Never:
@@ -1420,8 +1421,11 @@ class GlossaryLanguages(unittest.TestCase):
         self.assertNotIn("忍", [t.ja for t in g.matches("忍者の忍法")])        # 忍 is a whole-label only
         self.assertEqual(g.exact("繚"), "Ryo")
         self.assertEqual([t.en for t in g.matches("強敵メダル(繚)")], ["Boss Medal", "(Ryo)"])
-        self.assertEqual([t.en for t in g.matches("陰スタイルの物攻を30%アップ")], ["Yin Style"])
-        self.assertEqual({t.en for t in g.matches("閃光<x1>月閃制服</x1>")}, {"Senko", "Gessen"})
+        self.assertEqual([t.en for t in g.matches("陰スタイルの物攻を30%アップ")], ["Yin Style", "physical attack"])
+        self.assertEqual({t.en for t in g.matches("閃光<x1>月閃制服</x1>")}, {"Senko", "Gessen", "Uniform"})
+        self.assertEqual({t.en for t in g.matches("閃光<x1>月閃制服</x1>", "story")}, {"Senko", "Gessen"})  # stat: not in prose
+        self.assertEqual([t.en for t in g.matches("スパイが忍スパに来た")], ["Shinovi Spa"])  # スパ inside スパイ isn't Spa
+        self.assertEqual(g.exact("速度"), "Speed")            # the label wins over the sentence form
         self.assertEqual([t.en for t in g.matches("忍結界を張る")], ["Shinovi Barrier"])
         self.assertEqual([t.en for t in g.matches("選抜メンバー")], ["Elite"])
         self.assertFalse(any("Shinobi" in t.en for t in g.terms if t.kind != "title"))
@@ -1728,6 +1732,34 @@ class Workshop(unittest.TestCase):
         for kept in ('Use <sprite=3> x5', 'line <br> next', 'Anvil </style>for', 'plain  text', 'Close'):
             self.assertEqual(tidy_spaces(kept), kept)
 
+    def test_highlights_go_back_on_their_numbers(self):
+        from tlsvc.protect import fix_highlights, polish
+        src = '敵単体に<style="OR_01">{0}%</style>ダメージ'
+        self.assertEqual(fix_highlights(src, 'Deals <style="OR_01">% {0} damage to a single enemy</style>'),
+                         'Deals % <style="OR_01">{0}</style> damage to a single enemy')
+        self.assertEqual(fix_highlights(src, 'Deals <style="OR_01">{0}% damage to a single enemy</style>'),
+                         'Deals <style="OR_01">{0}%</style> damage to a single enemy')
+        src = '閃スタイルの忍気を<style="OR_01">{0}％</style>アップ'
+        self.assertEqual(fix_highlights(src, 'Increases <style="OR_01">{0}% of Flash Style Shinovi Energy by</style>'),
+                         'Increases <style="OR_01">{0}%</style> of Flash Style Shinovi Energy by')
+        # two numbers and a status word in another colour
+        src = ('敵全体に<style="OR_01">{0}%</style>ダメージ<br>さらに中確率で<style="RD_01">毒</style>'
+               '(<style="OR_01">{1}</style>ターン)を付与')
+        bad = ('Deals <style="OR_01">{0}% damage to all enemies.\nAdditionally, has a chance to inflict</style> '
+               '<style="RD_01">poison</style> (for <style="OR_01">{1}</style> turns).')
+        self.assertEqual(fix_highlights(src, bad),
+                         'Deals <style="OR_01">{0}%</style> damage to all enemies.\nAdditionally, has a chance to '
+                         'inflict <style="RD_01">poison</style> (for <style="OR_01">{1}</style> turns).')
+        good = 'Deals <style="OR_01">{0}%</style> damage'
+        self.assertEqual(fix_highlights('敵全体に<style="OR_01">{0}%</style>ダメージ', good), good)
+        # words highlighted in the same colour: left alone
+        src = '<style="OR_01">有償忍魂 ×{0}</style>で'
+        self.assertEqual(fix_highlights(src, 'with <style="OR_01">Paid Shinovi Soul ×{0}</style>'),
+                         'with <style="OR_01">Paid Shinovi Soul ×{0}</style>')
+        self.assertEqual(polish('閃スタイルの物攻を<style="OR_01">{0}％</style>アップ',
+                                'Increases <style="OR_01">Physical Attack by {0}% </style>'),
+                         'Increases Physical Attack by <style="OR_01">{0}%</style>')
+
     def test_hand_edits_keep_placeholders(self):
         from tlsvc.workshop import edit_problems
         src = '陰スタイルの物攻を<style="OR_01">{0}％</style>アップ'
@@ -1988,6 +2020,14 @@ class GameFiles(unittest.TestCase):
         self.assertTrue(by["今日は晴れ。"][1].startswith("Narration. For context only") and "おはよう。" in by["今日は晴れ。"][1])
         self.assertNotIn("テスト", by)                                    # test scenes
         self.assertNotIn("笑顔", by)                                      # identifiers, not display text
+        # master data: one entry per number pattern, with what the field is
+        items = gametext.collect(recs + [
+            {"kind": "master", "asset": "mission_mst", "path": "description", "text": "ランクを10まで上げよう",
+             "ref": "a mission"},
+            {"kind": "master", "asset": "mission_mst", "path": "description", "text": "ランクを15まで上げよう",
+             "ref": "a mission"}], gl)
+        master = [(i["text"], i["origin"], i["ref"]) for i in items if i["origin"] == "master"]
+        self.assertEqual(master, [("ランクを{0}まで上げよう", "master", "a mission")])
 
 
 class PhoneAdb(unittest.TestCase):

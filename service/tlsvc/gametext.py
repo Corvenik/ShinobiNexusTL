@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from . import unity
+from .templating import templatize
 
 JP = re.compile(r"[぀-ヿ㐀-鿿ｦ-ﾟ]")
 UI_FIELDS = re.compile(r"(ItemName|GroupTitleName|OpenWindowTitle|ItemGroupName|presetName)$")
@@ -73,9 +74,13 @@ def collect(records, gl, local_sheets=None, local_prefab=None):
             items.append({"text": text, "origin": origin, "ref": ref})
 
     scenes, sheets, ui, choices, home, speakers = {}, [], [], [], [], []
-    own_sheets, own_labels = [], []
+    own_sheets, own_labels, master = [], [], []
     for r in records:
         path = r.get("path") or ""
+        if r["kind"] == "master":            # the game's master data (maintainer tool): one entry per
+            tpl = templatize(r["text"])      # number pattern, as the hook looks them up
+            master.append((tpl[0] if tpl else r["text"], r.get("ref", "")))
+            continue
         if r["kind"] == "sheet":
             (own_sheets if r.get("local") else sheets).append((r["asset"], r.get("key", ""), r["text"]))
             continue
@@ -135,4 +140,6 @@ def collect(records, gl, local_sheets=None, local_prefab=None):
                         + prev.replace("<br>", "")[:160])
             add(msg, "story", ref)
             prev = msg
+    for text, ref in master:
+        add(text, "master", ref)
     return items

@@ -8,7 +8,7 @@ import re
 import time
 
 from .glossary import Glossary
-from .protect import outer_markup, protect, restore, tidy_spaces
+from .protect import outer_markup, polish, protect, restore
 from .providers import EmptyOutput, unwrap_quotes
 
 
@@ -25,7 +25,7 @@ _RUBY = re.compile(r"(?:<line-height=[\d.]+%>)?([^<]*)<space=-?[\d.]+em><voffset
 def translate(prov, gl: Glossary, src: str, origin: str, ref: str):
     """Return (translation or None, checks dict). None means: do not use (checks say why)."""
     text, checks = _route(prov, gl, src, origin, ref)
-    return (tidy_spaces(text) if text else text), checks
+    return polish(src, text), checks
 
 
 def _route(prov, gl: Glossary, src: str, origin: str, ref: str):

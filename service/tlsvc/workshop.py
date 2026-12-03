@@ -25,14 +25,14 @@ from . import packs, pipeline, xunity
 from .db import TM
 from .dictionary import replaced
 from .glossary import Glossary
-from .protect import tidy_spaces
+from .protect import polish
 
 KINDS = ("missing", "machine", "redone", "checked", "file", "glossary")
 # where a text was found, as the table names it
 WHERE = {"story": "Story", "sheet": "Menu text", "prefab": "Label", "ui": "Label", "choice": "Choice",
          "home": "Home line", "speaker": "Name", "runtime": "In the game", "runtime-template": "In the game",
          "web": "News page", "image": "Picture", "android": "Phone", "file": "Your file", "ready": "Ready-made file",
-         "import": "Imported", "manual": "Added by hand", "scan": "Game files"}
+         "import": "Imported", "manual": "Added by hand", "scan": "Game files", "master": "Game data"}
 # found without knowing what kind of text it is
 _NO_CONTEXT = ("file", "ready", "import", "manual", "android", "scan")
 _SENTENCE = re.compile(r"[。！？!?…」]|<br|\n")
@@ -178,9 +178,9 @@ class Workshop:
             ln.text, ln.kind, ln.file = exact[ln.source], "glossary", ""
         elif ln.source in ready:             # machine lines as the game gets them (dictionary.py)
             text, ln.file = ready[ln.source]
-            ln.text, ln.kind = tidy_spaces(text), "machine"
+            ln.text, ln.kind = polish(ln.source, text), "machine"
         elif ln.memory:
-            ln.text, ln.kind, ln.file = tidy_spaces(ln.memory), "machine", ""
+            ln.text, ln.kind, ln.file = polish(ln.source, ln.memory), "machine", ""
         else:
             ln.text, ln.kind, ln.file = "", "missing", ""
         if ln.kind in ("machine", "redone"):
@@ -410,7 +410,7 @@ class Workshop:
         corrections, redone and new lines, the player's own files."""
         exact = self.gl.exact_pairs(self.lang)
         return sorted((ln.source, ln.text) for ln in list(self.lines.values())
-                      if ln.text and ln.text not in (ln.ready, tidy_spaces(ln.ready)) and exact.get(ln.source) != ln.text
+                      if ln.text and ln.text not in (ln.ready, polish(ln.source, ln.ready)) and exact.get(ln.source) != ln.text
                       and ln.origin != "web")       # the phone's news pages aren't translated
 
     def corrections(self):

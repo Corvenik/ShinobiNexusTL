@@ -18,7 +18,7 @@ from . import packs
 from .db import RANK, TM
 from .glossary import Glossary
 from .paths import GLOSSARY, TM_PATH
-from .protect import tidy_spaces
+from .protect import polish
 
 CHOSEN = ("final", "locked")       # the workshop's statuses: they win over the files
 
@@ -62,8 +62,8 @@ def table(lang: str = "en", skip_pictures: bool = False) -> dict:
     files.update(packs.merged(lang, ready_made=False))
     # machine lines (the dictionary's, the ready-made file's) get their spacing tidied; a person's
     # lines and their files are used as written
-    out = {r["source"]: tidy_spaces(r["translation"]) for r in rows if r["status"] not in CHOSEN}
-    out.update({k: (tidy_spaces(v) if ready.get(k) == v else v) for k, v in files.items()})
+    out = {r["source"]: polish(r["source"], r["translation"]) for r in rows if r["status"] not in CHOSEN}
+    out.update({k: (polish(k, v) if ready.get(k) == v else v) for k, v in files.items()})
     for r in rows:
         if r["status"] in CHOSEN and chosen_wins(r["status"], r["checks"], files.get(r["source"])):
             out[r["source"]] = r["translation"]

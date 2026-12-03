@@ -44,6 +44,63 @@ def tidy_spaces(text: str) -> str:
     return _SPACE_OPEN.sub(r"\1", _SPACE_CLOSE.sub(r"\1", text))
 
 
+_STYLE_SPAN = re.compile(r'(<style="[^"<>]{1,40}">)([^<]*)(</style>)')
+_NUMBER_SPAN = re.compile(r"^\s*[+\-×x]?\s*\{(\d+)\}\s*[%％]?\s*$")
+
+
+def fix_highlights(source: str, text: str) -> str:
+    """Put a colour highlight back on its number. Skill texts highlight only the numbers
+    (敵単体に<style="OR_01">{0}%</style>ダメージ), and the model often moves the closing tag so the
+    colour runs over half the sentence ("<style=…>% {0} damage to a single enemy</style>"). For every
+    highlight that holds just a {n} (with % or +) in the Japanese, the translation's highlights of that
+    colour are removed and put back around the same {n}. Anything else is left as it is."""
+    spans = _STYLE_SPAN.findall(source)
+    numeric = [(tag, _NUMBER_SPAN.match(inner).group(1)) for tag, inner, _ in spans if _NUMBER_SPAN.match(inner)]
+    if not numeric:
+        return text
+    tags = {tag for tag, _ in numeric}
+    if any(tag in tags for tag, inner, _ in spans if not _NUMBER_SPAN.match(inner)):
+        return text                       # a colour used for words too: can't tell which is which
+    out = text
+    for tag in tags:
+        out = out.replace(tag, "")
+    # drop as many closing tags as openings were removed (the other colours keep theirs)
+    for _ in range(sum(text.count(tag) for tag in tags)):
+        j = _first_unpaired_close(out)
+        if j is None:
+            return text
+        out = out[:j] + out[j + len("</style>"):]
+    for tag, n in numeric:
+        m = re.search(r"[+\-]?\{%s\}(?:\s?[%%％])?" % n, out)
+        if m is None or out.count("{%s}" % n) != 1:
+            return text
+        out = out[:m.start()] + tag + m.group(0) + "</style>" + out[m.end():]
+    if sorted(re.findall(r"<[^<>]+>", out)) != sorted(re.findall(r"<[^<>]+>", text)):
+        return text
+    return out
+
+
+def _first_unpaired_close(s: str):
+    depth = 0
+    for m in re.finditer(r"<style=[^<>]*>|</style>", s):
+        if m.group(0) == "</style>":
+            if depth == 0:
+                return m.start()
+            depth -= 1
+        else:
+            depth += 1
+    return None
+
+
+def polish(source: str, text: str) -> str:
+    """A machine translation as the game should show it: highlights on their numbers, no double
+    spaces around tags."""
+    if not text:
+        return text
+    out = tidy_spaces(fix_highlights(source, text))
+    return out.strip(" 　") if source == source.strip(" 　") else out
+
+
 def _is_tag(tok: str) -> bool:
     return tok.startswith("<")
 

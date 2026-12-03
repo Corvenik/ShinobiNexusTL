@@ -124,4 +124,54 @@ ja	en	kind	note	source	pt-BR
 斑鳩	Ikaruga	name	Hanzo	series English releases
 春花	Haruka	name	Crimson Squad	series English releases
 {0}人並び	{0}-person lineup	label	shown from the game's data; the model dropped the {0}	project choice	{0} pessoas lado a lado
-敵単体に<style="OR_01">{0}%</style>ダメージ<br>自身の術攻を<style="OR_01">{1}%</style>アップ(<style="OR_01">{2}</style>ターン)	Deals <style="OR_01">{0}%</style> damage to a single enemy<br>Increases own ninjutsu attack by <style="OR_01">{1}%</style> (<style="OR_01">{2}</style> turns)	label	skill text the model kept failing on (lost the line break)	project choice	Causa <style="OR_01">{0}%</style> de dano a um único inimigo<br>Aumenta o próprio ataque ninjutsu em <style="OR_01">{1}%</style> (<style="OR_01">{2}</style> turnos)
+敵単体に<style="OR_01">{0}%</style>ダメージ<br>自身の術攻を<style="OR_01">{1}%</style>アップ(<style="OR_01">{2}</style>ターン)	Deals <style="OR_01">{0}%</style> damage to one enemy<br>Raises own ninjutsu attack by <style="OR_01">{1}%</style> (<style="OR_01">{2}</style> turns)	label	skill text the model kept failing on (lost the line break)	project choice	Causa <style="OR_01">{0}%</style> de dano a um inimigo<br>Aumenta o próprio ataque ninjutsu em <style="OR_01">{1}%</style> (<style="OR_01">{2}</style> turnos)
+物攻	physical attack	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	ataque físico
+術攻	ninjutsu attack	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	ataque ninjutsu
+物防	physical defense	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	defesa física
+術防	ninjutsu defense	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	defesa ninjutsu
+会心	critical	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	crítico
+速度	speed	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	velocidade
+挑発	Taunt	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	Provocação
+毒	Poison	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	Veneno
+火傷	Burn	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	Queimadura
+状態異常	status ailment	stat	skill and item texts (sentences); stat panels keep the short label	project choice 2026-12-03	efeito negativo
+速度	Speed	label	the stat on its own (filters, panels)	project choice 2026-12-03	Velocidade
+状態異常	Status Ailment	label	the word on its own (headings, filters)	project choice 2026-12-03	Efeito Negativo
+助っ人	Helper	term	a friend's Shinovi borrowed for a Mission (was Ally, Support, Helper)	project choice 2026-12-03	Ajudante
+限界突破	Limit Break	term	card upgrade (was Breakthrough, Limit Break)	project choice 2026-12-03	Superar Limite
+個別指導	Private Lesson	term	raises Affinity (was Private Tutoring, Individual Training)	project choice 2026-12-03	Aula Particular
+忍ガラポン	Ninja Lottery	term	event lottery drum (was Ninja Gacha, Ninja Galapon)	project choice 2026-12-03	Sorteio Ninja
+抽選券	Lottery Ticket	term	spins the Ninja Lottery	project choice 2026-12-03	Bilhete de Sorteio
+ボス挑戦券	Boss Challenge Ticket	term	event boss entry	project choice 2026-12-03	Ticket de Desafio de Chefe
+スパ	Spa	term	not inside katakana words (スパイ)	project choice 2026-12-03	Spa
+忍スパ	Shinovi Spa	term	same place as シノビスパ	project choice 2026-12-03	Shinovi Spa
+衣装	Outfit	stat	menus and items; dialogue keeps its own word	project choice 2026-12-03	Traje
+更衣室	Dressing Room	stat	where outfits are changed	project choice 2026-12-03	Vestiário
+称号	Title	stat	player titles (称号･先生 = Title: Sensei)	project choice 2026-12-03	Título
+親愛度	Affinity	term	bond level with a Shinovi (was Affection, Intimacy)	project choice 2026-12-03	Afinidade
+銭	Coin	stat	the money (was Zeni, Money, Sen)	project choice 2026-12-03	Moeda
+武器熟練	Weapon Mastery	term	card upgrade	project choice 2026-12-03	Domínio de Arma
+秘伝忍法書	Secret Ninja Art Book	term	card upgrade board, unlocked with crystals and orbs	project choice 2026-12-03	Livro de Arte Ninja Secreta
+秘伝玉	Secret Orb	term	unlocks Secret Ninja Art Book squares	project choice 2026-12-03	Orbe Secreto
+勾玉	Magatama	term	Limit Break material	project choice 2026-12-03	Magatama
+総合力	Overall Power	term	team strength (推奨総合力 on its own is the label Rec. Power)	project choice 2026-12-03	Poder Total
+シノビカード	Shinovi Card	term	the collectible cards (was Shinobi Card, Cartão)	project choice 2026-12-03	Carta Shinovi
+忍商店	Ninja Shop	term		project choice 2026-12-03	Loja Ninja
+妖魔の匣	Yoma's Box	term	the tower-like challenge mode (第〇〇の匣 = Box 〇〇)	project choice 2026-12-03	Caixa Yoma
+怨楼血	Onrouchi	name	boss of the first Yoma's Box	project choice 2026-12-03
+想い、閃く夜の月	Thoughts Flash Under the Night Moon	term	story event title	project choice 2026-12-03	Pensamentos Brilham sob a Lua da Noite
+想月	Night Moon	term	short for the story event 想い、閃く夜の月, in item names	project choice 2026-12-03	Lua da Noite
+八蛇咬神社	Hachijako Shrine	term	Benihime's family shrine; the official reading is unknown, this is the on-reading	project choice 2026-12-03	Santuário Hachijako
+機巧衆	Kikoshu	term	the mechanical enemy squad (壱式 = Type-1 … 伍式 = Type-5)	project choice 2026-12-03	Kikoshu
+善忍	Good Ninja	term	the good side (善 = Good); was Zenin, Benevolent	Senran Kagura English releases ("good shinobi")	Ninja do Bem
+悪忍	Evil Ninja	term	the evil side (悪 = Evil)	Senran Kagura English releases ("evil shinobi")	Ninja do Mal
+参拝忍務	Pilgrimage Mission	term	shrine-visit quests	project choice 2026-12-03	Missão de Peregrinação
+リリース記念	Launch Celebration	term	release campaign (gacha, login bonus)	project choice 2026-12-03	Comemoração de Lançamento
+水着	Swimsuit	stat	outfits, gacha and items; dialogue keeps its own word	project choice 2026-12-03	Maiô
+下忍	Genin	term	ninja rank	Naruto-style romanization, used by the series	Genin
+中忍	Chunin	term	ninja rank	same	Chunin
+上忍	Jonin	term	ninja rank	same	Jonin
+忍装束	Ninja Garb	term	a Shinovi's battle outfit (紅姫忍装束 = Benihime's Ninja Garb)	project choice 2026-12-03	Traje Ninja
+練習着	Training Wear	stat	outfit (蛇女練習着 = Hebijo Training Wear)	project choice 2026-12-03	Roupa de Treino
+制服	Uniform	stat	outfit (天翔制服 = Tensho Uniform)	project choice 2026-12-03	Uniforme
+髪型	Hairstyle	stat	dressing room	project choice 2026-12-03	Penteado
