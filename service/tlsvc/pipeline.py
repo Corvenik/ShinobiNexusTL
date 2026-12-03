@@ -65,7 +65,7 @@ def _route(prov, gl: Glossary, src: str, origin: str, ref: str):
 
 def _translate(prov, gl: Glossary, src: str, origin: str, ref: str):
     masked, tokens = protect(src)
-    terms = gl.matches(src)
+    terms = gl.matches(src, origin)
     budget = max(64, 4 * len(src) + 32)
 
     target = getattr(getattr(prov, "target", None), "code", "en")
@@ -91,7 +91,23 @@ def _translate(prov, gl: Glossary, src: str, origin: str, ref: str):
         text, errors, warnings, raw = attempt(reminder, 0.0)
         attempts = 2
     if text and not errors:                       # the terms' forms for the target language
-        warnings += Glossary.check(text, terms, target)
+        missing = Glossary.check(text, terms, target)
+        if missing and getattr(prov, "follows_glossary", True):
+            # the model now and then ignores a term or leaves it in Japanese ("our 忍務"): once more,
+            # with the forms spelled out; kept only if it misses fewer terms and keeps the markup
+            low = text.lower()
+            forms = "; ".join(f"{t.ja} = {t.form(target)}" for t in terms
+                              if t.form(target) and t.form(target).lower() not in low)
+            hint = f"(Use exactly these forms in your answer: {forms}.)"
+            if tokens:
+                hint += " (Keep each marker " + " ".join(f"⟦{i}⟧" for i in range(len(tokens))) + " exactly once.)"
+            again, errs2, warns2, _raw = attempt(hint, 0.0)
+            attempts += 1
+            if again and not errs2:
+                still = Glossary.check(again, terms, target)
+                if len(still) < len(missing):
+                    text, warnings, missing = again, warns2, still
+        warnings += missing
     checks = {"errors": errors, "warnings": warnings, "seconds": round(time.perf_counter() - t0, 2),
               "attempts": attempts}
     if errors:

@@ -1740,6 +1740,60 @@ class Workshop(unittest.TestCase):
         self.assertEqual(edit_problems("{player}、おはよう", "Morning, {name}.")[0],
                          ["missing {player} (the game puts a number or name there)", "not in the Japanese: {name}"])
 
+    def test_names_are_not_verbs_or_inside_words(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "g.tsv"
+            p.write_text("ja\ten\tkind\n響\tHibiki\tname\n祈\tInori\tname\nサラ\tSara\tname\n"
+                         "体力\tHP\tstat\n先生\tSensei\tterm\n校長先生\tPrincipal\tterm\n", encoding="utf-8")
+            g = Glossary(p)
+        names = lambda s, o=None: [t.en for t in g.matches(s, o)]  # noqa: E731
+        self.assertEqual(names("昨日の怪我がまだ響いているな"), [])               # "still hurting"
+        self.assertEqual(names("明日に響くからな"), [])
+        self.assertEqual(names("そこが響くんですよねー"), [])                     # the verb, not 響くん
+        self.assertEqual(names("みんなの無事を祈りますね"), [])                   # "I'll pray"
+        self.assertEqual(names("ボクの髪ってそんなにサラサラしてるのかな"), [])     # "silky"
+        self.assertEqual(names("響は強い"), ["Hibiki"])
+        self.assertEqual(names("響くん、待って"), ["Hibiki"])
+        self.assertEqual(names("祈ちゃんと一緒"), ["Inori"])
+        self.assertEqual(names("サラと話す"), ["Sara"])
+        self.assertEqual(names("体力測定があった", "story"), [])                 # dialogue: not the stat
+        self.assertEqual(names("自身の体力が50%以下", "runtime"), ["HP"])
+        self.assertEqual(names("校長先生が顧問！？", "story"), ["Principal"])
+
+    def test_portuguese_plurals_use_the_term(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "g.tsv"
+            p.write_text("ja\ten\tkind\tnote\tsource\tpt-BR\n忍務\tMission\tterm\t\t\tMissão\n"
+                         "忍魂\tShinovi Soul\tterm\t\t\tAlma Shinovi\n", encoding="utf-8")
+            g = Glossary(p)
+        t = g.matches("忍魂で忍務")
+        self.assertEqual(Glossary.check("Use Almas Shinovi nas Missões", t, "pt-BR"), [])
+        self.assertEqual(Glossary.check("Use 忍魂 nas Missões", t, "pt-BR"), ["glossary: 忍魂 should be 'Alma Shinovi'"])
+        self.assertEqual(Glossary.check("Shinovi Souls for Missions", t, "en"), [])
+
+    def test_one_retry_when_a_term_is_missing(self):
+        from tlsvc import pipeline
+
+        class Model(FakeProvider):
+            def translate_masked(self, masked, origin, ref, terms, max_tokens=512, temperature=None, reminder=None,
+                                 source=None):
+                self.calls.append(reminder)
+                return "Let's do our best with our Missions." if reminder and "忍務 = Mission" in reminder \
+                    else "Let's do our best with our 忍務."
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "g.tsv"
+            p.write_text("ja\ten\tkind\n忍務\tMission\tterm\n", encoding="utf-8")
+            gl = Glossary(p)
+            m = Model("en", "")
+            text, checks = pipeline.translate(m, gl, "勉強も忍務もがんばりましょう。", "home", "")
+            self.assertEqual((text, checks["warnings"], checks["attempts"]), ("Let's do our best with our Missions.", [], 2))
+
+            class Plain(Model):
+                follows_glossary = False
+            m = Plain("en", "")
+            text, checks = pipeline.translate(m, gl, "勉強も忍務もがんばりましょう。", "home", "")
+            self.assertEqual((len(m.calls), checks["warnings"]), (1, ["glossary: 忍務 should be 'Mission'"]))
+
     def test_read_pairs_keeps_lines_without_translation(self):
         from tlsvc import workshop
         with tempfile.TemporaryDirectory() as d:

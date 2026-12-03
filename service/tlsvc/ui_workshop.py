@@ -477,7 +477,7 @@ class WorkshopWindow(QMainWindow):
             self.bus.event.emit("loaded", None)
             counts = {}
             for ln in list(self.ws.lines.values()):
-                for t in self.ws.gl.matches(ln.source):
+                for t in self.ws.gl.matches(ln.source, ln.origin):
                     n = counts.setdefault(t.ja, [0, 0])
                     n[0] += 1
                     n[1] += bool(ln.warnings and ln.kind in ("machine", "redone")

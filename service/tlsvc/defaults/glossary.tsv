@@ -17,6 +17,7 @@ ja	en	kind	note	source	pt-BR
 忍転身	Shinovi Transformation	term	the game spells it Shinovi	player feedback 2026-12-02	Transformação Shinovi
 忍法	Ninja Art	term	matches Secret Ninja Art	project choice	Arte Ninja
 先生	Sensei	term	what the characters call the player	project choice	Sensei
+校長先生	Principal	term	the school's principal (not the player's Sensei)	project choice	
 忍魂	Shinovi Soul	currency	premium currency (有償 = paid, 無償 = free)	project choice; Shinovi: player feedback 2026-12-02	Alma Shinovi
 忍務	Mission	term	pun on 任務 (mission)	project choice	Missão
 忍気	Shinovi Energy	term	resource spent on Ninja Arts	project choice; Shinovi: player feedback 2026-12-02	Energia Shinovi
@@ -91,7 +92,7 @@ ja	en	kind	note	source	pt-BR
 （絢）	(Ken)	term	full-width brackets	the user, 2026-12-02	(Ken)
 （繚）	(Ryo)	term	full-width brackets	player feedback 2026-12-02	(Ryo)
 忍獣戯画	Ninja Beast Scroll	term	the ninja-beast screen (its title in the game)	the game's own English title	Pergaminho das Feras Ninja
-体力	HP	term	a stat (was "Stamina" now and then)	project choice	HP
+体力	HP	stat	a stat: HP in menus, skills and items; in dialogue the word means stamina/strength	project choice	HP
 忍	Shinovi	label	on its own only (忍 is also part of 忍者, 忍法, 忍務…)	player feedback 2026-12-02	Shinovi
 シノビ	Shinovi	term	the game's own spelling (シノビNEXUS = Shinovi NEXUS): シノビ結晶 Shinovi Crystal	player feedback 2026-12-02	Shinovi
 忍結界	Shinovi Barrier	term	the barrier ninja fight inside	player feedback 2026-12-02	Barreira Shinovi
@@ -122,3 +123,5 @@ ja	en	kind	note	source	pt-BR
 忌夢	Imu	name	Hebijo	series English releases
 斑鳩	Ikaruga	name	Hanzo	series English releases
 春花	Haruka	name	Crimson Squad	series English releases
+{0}人並び	{0}-person lineup	label	shown from the game's data; the model dropped the {0}	project choice	{0} pessoas lado a lado
+敵単体に<style="OR_01">{0}%</style>ダメージ<br>自身の術攻を<style="OR_01">{1}%</style>アップ(<style="OR_01">{2}</style>ターン)	Deals <style="OR_01">{0}%</style> damage to a single enemy<br>Increases own ninjutsu attack by <style="OR_01">{1}%</style> (<style="OR_01">{2}</style> turns)	label	skill text the model kept failing on (lost the line break)	project choice	Causa <style="OR_01">{0}%</style> de dano a um único inimigo<br>Aumenta o próprio ataque ninjutsu em <style="OR_01">{1}%</style> (<style="OR_01">{2}</style> turnos)

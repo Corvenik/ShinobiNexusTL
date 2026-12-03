@@ -176,7 +176,7 @@ class Workshop:
         else:
             ln.text, ln.kind, ln.file = "", "missing", ""
         if ln.kind in ("machine", "redone"):
-            terms = self.gl.matches(ln.source)
+            terms = self.gl.matches(ln.source, ln.origin)
             ln.warnings = Glossary.check(ln.text, terms, self.lang) if terms else []
         elif ln.kind != "missing":
             ln.warnings = []
@@ -217,7 +217,7 @@ class Workshop:
             if low and low not in ln.source.lower() and low not in ln.text.lower():
                 continue
             if term is not None and not (ln.source.strip() == term.ja if term.kind == "label"
-                                         else term in self.gl.matches(ln.source)):
+                                         else term in self.gl.matches(ln.source, ln.origin)):
                 continue
             if disagree and not (ln.warnings and ln.kind in ("machine", "redone")):
                 continue

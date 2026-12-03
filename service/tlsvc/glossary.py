@@ -4,12 +4,16 @@ one, the model gets the English form and keeps or adapts it. Lines starting with
 
 A text that is exactly a glossary term is translated with the term's form, never by the model.
 Terms of kind "label" apply only that way, to a whole text: short forms for tight UI labels (stat
-names: 物攻 → P.ATK), while sentences keep the model's wording.
+names: 物攻 → P.ATK), while sentences keep the model's wording. Terms of kind "stat" apply in
+menus, skills and item texts but not in story dialogue (体力 is HP on a stat panel, "stamina" or
+"strength" when a character talks).
 
 Names (kind "name") of one kanji only match on their own, not inside a longer kanji word: 響
-matches in 「響、嘉神」 but not in 影響 ("influence"). Names of two kanji only match where no kanji
-comes right before them: a costume or item name is the character's name followed by the item
-(閃光水着…, 閃光忍装束), but 大閃光 is not Senko."""
+matches in 「響、嘉神」 but not in 影響 ("influence"); followed by kana, only before a particle or a
+form of address (響は, 祈ちゃん), not as a word of its own (響く "to echo", 祈り "a prayer"). Names of
+two kanji only match where no kanji comes right before them: a costume or item name is the
+character's name followed by the item (閃光水着…, 閃光忍装束), but 大閃光 is not Senko. Names in
+katakana don't match inside a longer katakana word (サラ is not in サラサラ, "silky")."""
 import hashlib
 import re
 from dataclasses import dataclass
@@ -18,16 +22,35 @@ from pathlib import Path
 _BASE = ("ja", "en", "kind", "note", "source")
 # Names keep their romanization in these languages; others (Russian, Chinese) adapt them.
 LATIN = {"en", "fr", "de", "es", "pt-BR", "pt-PT", "it", "nl", "id"}
+# where a text is dialogue or narration (stat terms don't apply there)
+PROSE = {"story", "home", "choice", "speaker"}
 
 _KANJI = re.compile(r"[㐀-䶿一-鿿豈-﫿々]")
+
+
+_KATAKANA = re.compile(r"[ァ-ヺー]")
+_HIRAGANA = re.compile(r"[ぁ-ゖ]")
+# after a one-kanji name: a particle or a form of address; other kana make it a word (響く, 祈り).
+# くん before で/だ is the verb (響くんですよね "it resonates"), not the honorific.
+_AFTER_NAME = re.compile(r"(?:は|が|を|に|の|と|も|へ|や|で|よ|ね|さん|ちゃん|くん(?![でだ])|様|さま|先輩)")
+
+
+def _katakana(word: str) -> bool:
+    return bool(word) and all(_KATAKANA.match(c) for c in word)
 
 
 def _standalone(text: str, start: int, end: int) -> bool:
     before = text[start - 1] if start > 0 else ""
     after = text[end] if end < len(text) else ""
+    if _katakana(text[start:end]):
+        return not _KATAKANA.match(before) and not _KATAKANA.match(after)
     if _KANJI.match(before):
         return False
-    return end - start >= 2 or not _KANJI.match(after)
+    if end - start >= 2:
+        return True
+    if _KANJI.match(after):
+        return False
+    return not _HIRAGANA.match(after) or bool(_AFTER_NAME.match(text, end))
 
 
 @dataclass(frozen=True)
@@ -88,12 +111,16 @@ class Glossary:
                 out[t.ja] = form
         return out
 
-    def matches(self, text: str):
+    def matches(self, text: str, origin: str = None):
+        """The terms a text uses. origin: how the text was found (pipeline origins); terms of kind
+        "stat" (体力 = HP) don't apply to story dialogue, where the word means what it says
+        (体力を消耗 "worn out")."""
         found, covered = [], text
+        prose = origin in PROSE
         for t in self.terms:
-            if t.kind == "label" or t.ja not in covered:
+            if t.kind == "label" or t.ja not in covered or (prose and t.kind == "stat"):
                 continue
-            if t.kind == "name" and len(t.ja) <= 2 and _KANJI.match(t.ja[0]):
+            if t.kind == "name" and (len(t.ja) <= 2 and _KANJI.match(t.ja[0]) or _katakana(t.ja)):
                 spots = [m.start() for m in re.finditer(re.escape(t.ja), covered)
                          if _standalone(covered, m.start(), m.start() + len(t.ja))]
                 if not spots:
@@ -105,7 +132,25 @@ class Glossary:
     @staticmethod
     def check(output: str, matched, lang: str = "en"):
         """Warnings for terms whose form for `lang` is missing from the output (terms without a
-        form for that language aren't checked)."""
+        form for that language aren't checked). Plurals count: Missions, Missões, Almas Shinovi."""
         low = output.lower()
         return [f"glossary: {t.ja} should be '{t.form(lang)}'" for t in matched
-                if t.form(lang) and t.form(lang).lower() not in low]
+                if t.form(lang) and not _uses(low, t.form(lang).lower(), lang)]
+
+
+def _uses(text: str, form: str, lang: str) -> bool:
+    if form in text:
+        return True
+    if not lang.lower().startswith("pt"):
+        return False
+    words = []
+    for w in form.split():
+        if w.endswith("ão"):
+            words.append(re.escape(w[:-2]) + "(?:ão|ões|ães|ãos)")
+        elif w.endswith("l") and len(w) > 2:
+            words.append(re.escape(w[:-1]) + "(?:l|is)")
+        elif w.endswith("m") and len(w) > 2:
+            words.append(re.escape(w[:-1]) + "(?:m|ns)")
+        else:
+            words.append(re.escape(w) + "(?:e?s)?")
+    return re.search(r"\s+".join(words), text) is not None

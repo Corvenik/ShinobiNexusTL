@@ -92,6 +92,7 @@ class LlamaCpp(_Server):
 
 class Plamo(_Server):
     name = "llamacpp-plamo"
+    follows_glossary = False        # a plain translation prompt: no terms, no reminders
     STOPS = ["<|plamo:tag|>", "<|plamo:bos|>"]
 
     def __init__(self, base_url="http://127.0.0.1:8080", temperature=0.2, timeout=180, target_code="en"):

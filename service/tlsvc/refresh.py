@@ -26,9 +26,10 @@ def disagreeing(tm: TM, gl: Glossary, skip=()):
         source = r["source"]
         if source in skip:
             continue
-        terms = gl.matches(source)
+        origin, ref = where(tm, r["id"])
+        terms = gl.matches(source, origin)
         if terms and Glossary.check(r["translation"], terms, lang):
-            out.append((r["id"], source) + where(tm, r["id"]))
+            out.append((r["id"], source, origin, ref))
     return out
 
 
