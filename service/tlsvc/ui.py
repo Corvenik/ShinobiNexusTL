@@ -77,6 +77,16 @@ QWidget#banner[tone="info"] { background: #1b2b39; border: 1px solid #557d9b; }
 QWidget#banner QLabel { background: transparent; }
 QFrame#playBar { background: #0d141c; border-top: 1px solid #243142; }
 QFrame#playBar QLabel { background: transparent; }
+QTableView, QTableWidget { background: #141e2a; alternate-background-color: #172230; border: 1px solid #304259;
+    gridline-color: #243142; selection-background-color: #24524d; selection-color: #ffffff; }
+QHeaderView::section { background: #1d2938; color: #aabacc; border: 0; border-right: 1px solid #304259;
+    padding: 6px 8px; font-weight: 600; }
+QPlainTextEdit { background: #172230; border: 1px solid #3c4c60; border-radius: 6px; padding: 6px; }
+QPlainTextEdit:focus { border: 1px solid #5eead4; }
+QTabWidget::pane { border: 0; }
+QTabBar::tab { background: #172230; color: #aabacc; border: 1px solid #304259; padding: 8px 18px; margin-right: 2px;
+    border-top-left-radius: 6px; border-top-right-radius: 6px; }
+QTabBar::tab:selected { background: #257c73; border-color: #359c90; color: #ffffff; }
 """
 
 
@@ -982,7 +992,26 @@ class Window(QMainWindow):
             prow.addWidget(b)
         prow.addStretch(1)
         lay.addLayout(prow)
+        wrow = QHBoxLayout()
+        b = QPushButton("Translation workshop…")
+        b.setObjectName("primary")
+        b.clicked.connect(self.open_workshop)
+        wrow.addWidget(b)
+        wrow.addWidget(muted("Every text of the game in one table: correct lines, translate missing ones with the "
+                             "local model, scan the game, exchange files with the phone app."), 1)
+        lay.addLayout(wrow)
         return w
+
+    def open_workshop(self):
+        from .ui_workshop import WorkshopWindow
+        win = getattr(self, "workshop", None)
+        if win is None or win.lang != self.s.get("target_lang", "en"):
+            if win is not None:
+                win.close()
+            self.workshop = win = WorkshopWindow(self)
+        win.show()
+        win.raise_()
+        win.activateWindow()
 
     def refresh_packs(self):
         lang = self.s.get("target_lang", "en")
@@ -1583,7 +1612,7 @@ def selftest(out: Path) -> int:
         from .paths import AGENT, MODEL_CATALOG, ROOT
         lines.append(f"version {__version__}; data root {ROOT}")
         for mod in ("frida", "anthropic", "cryptography.hazmat.primitives.ciphers.aead", "jwt", "requests", "pefile",
-                    "numpy", "onnxruntime", "websocket"):
+                    "numpy", "onnxruntime", "websocket", "lz4.block", "msgpack", "tlsvc.unity", "tlsvc.ui_workshop"):
             m = importlib.import_module(mod)
             lines.append(f"import {mod}: ok {getattr(m, '__version__', '')}")
         import onnxruntime   # the text reader's native runtime loads

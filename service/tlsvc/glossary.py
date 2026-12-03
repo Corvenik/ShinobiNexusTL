@@ -6,8 +6,10 @@ A text that is exactly a glossary term is translated with the term's form, never
 Terms of kind "label" apply only that way, to a whole text: short forms for tight UI labels (stat
 names: 物攻 → P.ATK), while sentences keep the model's wording.
 
-Names (kind "name") of one or two kanji only match on their own, not inside a longer kanji word:
-響 matches in 「響、嘉神」 but not in 影響 ("influence")."""
+Names (kind "name") of one kanji only match on their own, not inside a longer kanji word: 響
+matches in 「響、嘉神」 but not in 影響 ("influence"). Names of two kanji only match where no kanji
+comes right before them: a costume or item name is the character's name followed by the item
+(閃光水着…, 閃光忍装束), but 大閃光 is not Senko."""
 import hashlib
 import re
 from dataclasses import dataclass
@@ -23,7 +25,9 @@ _KANJI = re.compile(r"[㐀-䶿一-鿿豈-﫿々]")
 def _standalone(text: str, start: int, end: int) -> bool:
     before = text[start - 1] if start > 0 else ""
     after = text[end] if end < len(text) else ""
-    return not (_KANJI.match(before) or _KANJI.match(after))
+    if _KANJI.match(before):
+        return False
+    return end - start >= 2 or not _KANJI.match(after)
 
 
 @dataclass(frozen=True)
@@ -52,7 +56,8 @@ class Glossary:
         for line in raw.splitlines():
             if not line.strip() or line.startswith("#"):
                 continue
-            cells = [c.strip() for c in line.split("\t")]
+            # \n in a cell is a line break (a two-line label); no other escapes
+            cells = [c.strip().replace("\\n", "\n") for c in line.split("\t")]
             if cells[:2] == ["ja", "en"]:
                 extra = cells[len(_BASE):]
                 continue  # header

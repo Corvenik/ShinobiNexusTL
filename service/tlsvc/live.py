@@ -15,6 +15,9 @@ pictures) write to it too, and a write lock held across a model call made them f
 
 With no provider (dictionary-only mode), or after the provider reports an account problem or the
 session's cloud request limit, new text is only recorded and stays in Japanese.
+
+Translations that disagree with the current glossary (refresh.py) are redone when nothing else is
+waiting: refresh() queues them, and each one goes to the hook like a live result.
 """
 import json
 import threading
@@ -42,8 +45,10 @@ class LiveTranslator:
         self.debounce = debounce
         self._cv = threading.Condition()
         self._inbox = []
+        self._redo = []             # (entry_id, source, origin, ref): glossary refresh, lowest priority
         self._stop = False
-        self.stats = {"from_memory": 0, "translated": 0, "failed": 0, "queued": 0, "untranslated": 0}
+        self.stats = {"from_memory": 0, "translated": 0, "failed": 0, "queued": 0, "untranslated": 0,
+                      "refreshed": 0}
         SESSIONS.mkdir(parents=True, exist_ok=True)
         self.log_path = SESSIONS / f"{datetime.now():%Y%m%d-%H%M%S}.jsonl"
         self.thread = threading.Thread(target=self._run, name="live-translator", daemon=True)
@@ -54,6 +59,12 @@ class LiveTranslator:
     def miss(self, text, via, comp):
         with self._cv:
             self._inbox.append((text, via, comp, time.monotonic()))
+            self._cv.notify()
+
+    def refresh(self, items):
+        """Redo these translations (refresh.disagreeing) when nothing on screen is waiting."""
+        with self._cv:
+            self._redo.extend(items)
             self._cv.notify()
 
     def stop(self, timeout=15):
@@ -93,8 +104,10 @@ class LiveTranslator:
                 self.emit("error", f"translation engine unavailable, continuing with the dictionary only: {e}")
                 self.provider = None
         while True:
+            redo = None
             with self._cv:
-                while not self._stop and not self._inbox and not pending and not seen:
+                while not self._stop and not self._inbox and not pending and not seen and \
+                        not (self._redo and self.provider is not None):
                     self._cv.wait(1.0)
                 if self._stop:
                     break
@@ -105,7 +118,12 @@ class LiveTranslator:
                     if wait > 0:
                         self._cv.wait(wait)
                         inbox, self._inbox = self._inbox, []
+                if not inbox and not pending and not seen and self._redo and self.provider is not None:
+                    redo = self._redo.pop(0)
             try:
+                if redo is not None:
+                    self._refresh_one(tm, gl, label, redo)
+                    continue
                 for text, via, comp, t in inbox:
                     self._ingest(tm, text, via, comp, t, pending, latest_by_comp, failed, seen)
                 self._record(tm, seen)
@@ -179,6 +197,29 @@ class LiveTranslator:
         del pending[k]
         self.stats["queued"] = len(pending)
         return item
+
+    def _refresh_one(self, tm, gl, label, redo):
+        """Redo one machine translation that disagrees with the glossary; the hook gets the new one."""
+        entry_id, source, origin, ref = redo
+        try:
+            translation, checks = pipeline.translate(self.provider, gl, source, origin, ref)
+        except ProviderError as e:
+            self.provider = None
+            self.emit("error", f"{e} — continuing with the dictionary only")
+            return
+        row = tm.get(entry_id)
+        if row is None or row["status"] != "provisional":   # changed meanwhile (an edit): keep that
+            return
+        provider, model = label.split(":", 1)
+        if translation is not None and translation != row["translation"]:
+            tm.set_translation(entry_id, translation, "provisional", label, provider, model, checks, gl.version,
+                               note="glossary changed")
+            self.stats["refreshed"] += 1
+            self.reply(source, translation)
+            self._log(event="refreshed", source=source, old=row["translation"], translation=translation)
+        else:   # same wording, or the model failed: don't try again until the glossary changes
+            tm.stamp_glossary(entry_id, gl.version)
+        tm.commit()
 
     def _translate(self, tm, gl, label, item, failed):
         src = item["template"] or item["text"]

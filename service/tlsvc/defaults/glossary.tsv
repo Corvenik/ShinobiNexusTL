@@ -6,21 +6,21 @@ ja	en	kind	note	source	pt-BR
 閃乱カグラ	Senran Kagura	franchise		official English releases
 シノビNEXUS	Shinovi NEXUS	title	romanisation used by the publisher	hpgames.jp/shinovi-nexus, X @shinovi_nexus
 シノビマスター 閃乱カグラ NEW LINK	Shinobi Master Senran Kagura: New Link	title	the previous game (2019)	English release (Nutaku)
-シノネクパス	Shinonex Pass	term	the game's monthly pass (シノネク = Shinobi NEXUS)	project choice	Passe Shinonex
+シノネクパス	Shinonex Pass	term	the game's monthly pass (シノネク = Shinovi NEXUS)	project choice	Passe Shinonex
 シノビスパ	Shinovi Spa	term	the spa on the home screen	the game's own button art: "-SHINOVI SPA-"	Shinovi Spa
-シノネク	Shinonex	title	short for Shinobi NEXUS	the game's DMM product id (shinonex)
+シノネク	Shinonex	title	short for Shinovi NEXUS	the game's DMM product id (shinonex)
 死塾月閃女学館	Gessen Girls' Academy	school		Senran Kagura Estival Versus (English release)	Academia Feminina Gessen
 秘立蛇女子学園	Hebijo Clandestine Girls' Academy	school		Senran Kagura Shinovi Versus (English release)	Academia Feminina Clandestina Hebijo
 輝立天翔学院	Kiritsu Tensho Academy	school	new academy in this game	Senran Kagura wiki	Academia Kiritsu Tensho
 半蔵学院	Hanzo National Academy	school		Senran Kagura Burst (English release)	Academia Nacional Hanzo
 秘伝忍法	Secret Ninja Art	term		Senran Kagura Shinovi Versus (English release)	Arte Ninja Secreta
-忍転身	Shinobi Transformation	term		Senran Kagura Shinovi Versus (English release)	Transformação Shinobi
+忍転身	Shinovi Transformation	term	the game spells it Shinovi	player feedback 2026-12-02	Transformação Shinovi
 忍法	Ninja Art	term	matches Secret Ninja Art	project choice	Arte Ninja
 先生	Sensei	term	what the characters call the player	project choice	Sensei
-忍魂	Shinobi Soul	currency	premium currency (有償 = paid, 無償 = free)	project choice	Alma Shinobi
+忍魂	Shinovi Soul	currency	premium currency (有償 = paid, 無償 = free)	project choice; Shinovi: player feedback 2026-12-02	Alma Shinovi
 忍務	Mission	term	pun on 任務 (mission)	project choice	Missão
-忍気	Shinobi Energy	term	resource spent on Ninja Arts	project choice	Energia Shinobi
-忍茶	Shinobi Tea	item	restores stamina (大 = Large)	project choice, like Shinobi Soul	Chá Shinobi
+忍気	Shinovi Energy	term	resource spent on Ninja Arts	project choice; Shinovi: player feedback 2026-12-02	Energia Shinovi
+忍茶	Shinovi Tea	item	restores stamina (大 = Large)	project choice, like Shinovi Soul	Chá Shinovi
 物攻	P.ATK	label	stat panels: only a whole label, so sentences keep full words	project choice	ATQ F.
 物防	P.DEF	label		project choice	DEF F.
 術攻	N.ATK	label	術 = ninjutsu	project choice	ATQ N.
@@ -32,7 +32,7 @@ ja	en	kind	note	source	pt-BR
 会心	CRIT	label		project choice	CRÍT.
 消費	Cost	label	energy cost of a Ninja Art	project choice	Custo
 妨害	Disrupt	label	character role (攻撃 Attack, 防御 Defense, 補助 Support)	project choice	Interferência
-忍気	Energy	label	the stat; in sentences it's Shinobi Energy	project choice	Energia
+忍気	Energy	label	the stat; in sentences it's Shinovi Energy	project choice	Energia
 今日１日表示しない	Hide for today	label	checkbox next to the close button	project choice	Ocultar hoje
 妖魔	Yoma	term	monsters that appear when ninja blood is shed (drawn with the reading ようま)	Senran Kagura English releases	Yoma
 コミュ	Talk	label	home-screen button (speech bubble): conversations with the characters	project choice	Conversar
@@ -50,6 +50,57 @@ ja	en	kind	note	source	pt-BR
 {0}/{1}/{2}まで	Until {0}/{1}/{2}	label		project choice	Até {0}/{1}/{2}
 {0}/{1}まで	Until {0}/{1}	label		project choice	Até {0}/{1}
 次回から表示しない	Don't show again	label		project choice	Não mostrar mais
+{0}分	{0}m	label	minutes on its own (the model kept dropping the {0})	project choice	{0}min
+{0}時間限定ガチャ開催中	{0}h Limited Gacha On!	label	home-screen gacha balloon	project choice	Gacha limitado {0}h!
+{0}\n(期間限定)	{0}\n(Limited time)	label	two-line item label	project choice	{0}\n(Tempo limitado)
+秘立蛇女子学園	Hebijo	label	school name on its own (filter checkboxes, affiliation): the full name overlapped the next one	project choice	Hebijo
+死塾月閃女学館	Gessen	label	school name on its own, as above	project choice	Gessen
+輝立天翔学院	Kiritsu Tensho	label	school name on its own, as above	project choice	Kiritsu Tensho
+溜り次第	When ready	label	battle settings option ("As soon as ready" was cut off by the next option)	project choice	Quando pronto
+1日1回見る	Once a day	label	battle settings option (overlapped "ON")	project choice	1x por dia
+推奨総合力	Rec. Power	label	quest lists and formation header, next to the number	project choice	Poder rec.
+有利	Adv.	label	formation header, before the advantage icons	project choice	Vant.
+所持	Owned	label	amount owned, in a narrow box before the number ("Possession" was cut off)	project choice	Possui
+強敵忍務	Boss Mission	term	the shop tab and quests where Boss Medals drop (as Boss Medal)	project choice	Missão de Chefe
+強敵メダル	Boss Medal	term	medals from boss quests (強敵 = strong foe; the quests are marked BOSS); "Strong Enemy Medal" overflowed the Ninja Shop's side panel	project choice	Medalha de Chefe
+【初級】	[Easy]	label	quest difficulty in the quest list: short, the label sits right before Rec. Power	project choice	[Fácil]
+【中級】	[Normal]	label		project choice	[Normal]
+【上級】	[Hard]	label		project choice	[Difícil]
+【超級】	[Expert]	label		project choice	[Extremo]
+助っ人スキル	Helper Skill	label	formation panel (drawn in a picture: for text in pictures)	project choice	Hab. ajudante
+解散	Disband	label	formation button (drawn in a picture: for text in pictures)	project choice	Desfazer
+配置変更	Change Layout	label	formation button (drawn in a picture: for text in pictures)	project choice	Mudar posição
+陰	Yin	label	attribute (blue); on its own: filter and sort labels	the user, 2026-12-02	Yin
+陽	Yang	label	attribute (red)	the user, 2026-12-02	Yang
+閃	Flash	label	attribute (yellow)	the user, 2026-12-02	Flash
+絢	Ken	label	attribute (purple)	the user, 2026-12-02	Ken
+繚	Ryo	label	attribute (green)	player feedback 2026-12-02	Ryo
+陰スタイル	Yin Style	term	attribute style in skill texts (陰スタイルの物攻を30%アップ; was Shadow Style)	player feedback 2026-12-02	Estilo Yin
+陽スタイル	Yang Style	term		player feedback 2026-12-02	Estilo Yang
+閃スタイル	Flash Style	term		player feedback 2026-12-02	Estilo Flash
+絢スタイル	Ken Style	term		player feedback 2026-12-02	Estilo Ken
+繚スタイル	Ryo Style	term		player feedback 2026-12-02	Estilo Ryo
+(陰)	(Yin)	term	attribute in brackets: 忍獣戯画(陰), 体力(陰) (single kanji only in brackets: 閃 is also part of words like 閃く)	the user, 2026-12-02	(Yin)
+(陽)	(Yang)	term	attribute in brackets	the user, 2026-12-02	(Yang)
+(閃)	(Flash)	term	attribute in brackets	the user, 2026-12-02	(Flash)
+(絢)	(Ken)	term	attribute in brackets	the user, 2026-12-02	(Ken)
+(繚)	(Ryo)	term	attribute in brackets	player feedback 2026-12-02	(Ryo)
+（陰）	(Yin)	term	full-width brackets	the user, 2026-12-02	(Yin)
+（陽）	(Yang)	term	full-width brackets	the user, 2026-12-02	(Yang)
+（閃）	(Flash)	term	full-width brackets	the user, 2026-12-02	(Flash)
+（絢）	(Ken)	term	full-width brackets	the user, 2026-12-02	(Ken)
+（繚）	(Ryo)	term	full-width brackets	player feedback 2026-12-02	(Ryo)
+忍獣戯画	Ninja Beast Scroll	term	the ninja-beast screen (its title in the game)	the game's own English title	Pergaminho das Feras Ninja
+体力	HP	term	a stat (was "Stamina" now and then)	project choice	HP
+忍	Shinovi	label	on its own only (忍 is also part of 忍者, 忍法, 忍務…)	player feedback 2026-12-02	Shinovi
+シノビ	Shinovi	term	the game's own spelling (シノビNEXUS = Shinovi NEXUS): シノビ結晶 Shinovi Crystal	player feedback 2026-12-02	Shinovi
+忍結界	Shinovi Barrier	term	the barrier ninja fight inside	player feedback 2026-12-02	Barreira Shinovi
+忍禁戒	Shinovi Prohibition	term	the ordinance that forbids good and evil ninja fighting (read しのびきんかい)	player feedback 2026-12-02	Proibição Shinovi
+忍協会	Shinovi Association	term	manages the good and evil ninja; 会長 = its Head	player feedback 2026-12-02	Associação Shinovi
+選抜	Elite	term	選抜メンバー = Elite members, 選抜試験 = Elite selection exam	player feedback 2026-12-02	Elite
+月閃	Gessen	school	short for 死塾月閃女学館 (月閃制服 = Gessen uniform; was "Moonlight", "Moon Flash")	player feedback 2026-12-02	Gessen
+天翔	Tensho	school	short for 輝立天翔学院	player feedback 2026-12-02	Tensho
+蛇女	Hebijo	school	short for 秘立蛇女子学園 (the dialogue mostly says this; was "Serpent Girl", "Snake Clan"…)	player report 2026-12-02	Hebijo
 紅姫	Benihime	name	Hebijo	official site (character/benihime)
 紅ちゃん	Beni-chan	name	Benihime's nickname	official reading of 紅姫
 嘉神	Kagami	name	Hebijo	official site (character/kagami)

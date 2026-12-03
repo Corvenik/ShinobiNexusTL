@@ -88,14 +88,39 @@ exemplo `historia-pt-BR.txt`, ou é inglês).
   (**Language → Download**), confere cada um com um SHA-256 publicado e guarda na pasta de dados.
 - **Seus próprios arquivos:** a pasta `translations` dentro da pasta de instalação (**Open
   translations folder** no app). Todo arquivo ali é usado para o idioma dele.
-- **O que vale mais:** seus próprios arquivos, depois os termos exatos do glossário (nomes, rótulos de
-  atributos), depois a tradução pronta, depois as traduções do próprio app. O que não estiver em
-  nenhum deles é traduzido pelo seu mecanismo.
+- **O que vale mais:** as linhas que você escreveu ou conferiu na oficina, depois seus próprios
+  arquivos, depois os termos exatos do glossário (nomes, rótulos de atributos), depois a tradução
+  pronta, depois as traduções do próprio app. O que não estiver em nenhum deles é traduzido pelo seu
+  mecanismo.
 - **Vários arquivos seus:** são combinados em ordem alfabética do nome; quando dois têm a mesma linha,
   vale o que vem depois.
 - **Compartilhar:** **Export my translations…** salva tudo o que você tem (arquivos e o seu dicionário)
   em um único arquivo que qualquer pessoa pode importar. Para usar uma tradução melhor, é só trocar o
   arquivo.
+
+## Oficina de tradução
+
+**Language → Translation workshop…** mostra todos os textos conhecidos do jogo numa única tabela: o
+japonês, a tradução que o jogo mostra, se ela falta, se é da máquina ou conferida por uma pessoa, e de
+onde vem.
+
+- **Corrigir uma linha:** clique duas vezes na tradução, ou selecione a linha e edite embaixo. A sua
+  linha fica *conferida*: o modelo nunca a substitui, e ela vale mais que qualquer arquivo. O app não
+  aceita uma edição sem um marcador como `{0}` (o jogo coloca ali um número ou um nome).
+- **O modelo:** **Translate missing lines** e **Re-translate** usam só o modelo local (nada é enviado,
+  sem custo). Uma linha retraduzida substitui a linha do arquivo até uma tradução pronta mais nova
+  mudar essa linha.
+- **Aba Glossary:** quantas linhas usam cada termo, quantas ainda não usam a forma dele (⚠ na
+  tabela), e **Re-translate its machine lines** depois de mudar um termo.
+- **Trazer:** **Scan the game (DMM)** lê os textos dos arquivos do jogo (só leitura, cerca de um
+  minuto); **Import a translation file…** recebe as correções de um amigo ou a exportação do app do
+  celular; **Get the phone's game text (adb)** lê os textos do app do celular por USB ou depuração sem
+  fio.
+- **Enviar:** as mudanças chegam ao jogo no PC na hora, se ele estiver aberto (na próxima vez que ele
+  mostrar aquele texto), ou a partir do próximo Play. **Send to the phone (adb)** / **Export for the
+  phone…** passam ao app do celular o que este PC sabe além da tradução pronta; **Export my
+  corrections…** salva só as linhas conferidas por uma pessoa, para mandar a quem faz a tradução
+  pronta.
 
 ## Segurança
 

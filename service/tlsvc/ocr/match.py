@@ -12,6 +12,8 @@ engine, a reading (normalized: letters and digits only) is matched against every
      character from 妨害, the Disrupt role, and from a few other words: the game's term wins).
      Two wrong characters of a short text are as often a different word as a misread: 引き直し可能
      (can redraw) is two from 引き直し確認 (Reroll Confirm).
+  5. a known text missing its last character, when exactly one known text is: a notification badge
+     on an image button hides it (シアター with the red "new" dot on the ー reads シアタ).
 """
 import re
 
@@ -90,4 +92,8 @@ class Known:
                 pick = found[0] if len(found) == 1 else (terms[0] if len(terms) == 1 else None)
                 if pick is not None:
                     return with_number(self.table[pick]), "close", pick
+        if 3 <= len(core) < MAX_FUZZY:
+            cut = [k for k in self.by_len.get(len(core) + 1, ()) if k.startswith(core)]
+            if len(cut) == 1:
+                return with_number(self.table[cut[0]]), "close", cut[0]
         return None, None, None

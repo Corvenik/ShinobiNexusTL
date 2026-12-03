@@ -760,7 +760,11 @@ class GlossaryExact(unittest.TestCase):
         from tlsvc.languages import get
         from tlsvc.paths import DEFAULTS
         g = Glossary(DEFAULTS / "glossary.tsv")
-        self.assertEqual(g.exact("輝立天翔学院"), "Kiritsu Tensho Academy")     # was "Kira-Ryu Academy"
+        # the school on its own is a UI label (filter checkboxes): the short official name; in a
+        # sentence the term gives the full one (it was "Kira-Ryu Academy" before the glossary)
+        self.assertEqual(g.exact("輝立天翔学院"), "Kiritsu Tensho")
+        self.assertIn("輝立天翔学院", [t.ja for t in g.matches("輝立天翔学院の生徒")])
+        self.assertIn("蛇女", [t.ja for t in g.matches("蛇女の忍")])            # the short form 蛇女 = Hebijo
         self.assertEqual(g.exact("物防"), "P.DEF")
         self.assertEqual(g.exact("物防", "pt-BR"), "DEF F.")
         self.assertEqual(g.exact("忍気"), "Energy")                             # the label wins for a whole text
@@ -905,6 +909,12 @@ class OcrText(unittest.TestCase):
         self.assertIsNone(Known({normalize("引き直し確認"): "Reroll Confirm"}).find(normalize("引き直し可能"))[0])
         long = Known({normalize("パスレベル報酬一覧"): "Pass Level Rewards"})          # eight or more: two may be wrong
         self.assertEqual(long.find(normalize("パスレベル報洲一賢"))[0], "Pass Level Rewards")
+        # the red "new" badge on the Theater button hides its ー: read as シアタ (user's screenshot, 2026-12-02)
+        bar = Known({normalize(ja): en for ja, en in (("シアター", "Theater"), ("ガチャ", "Gacha"), ("ホーム", "Home"))})
+        self.assertEqual(bar.find(normalize("シアタ"))[0], "Theater")
+        self.assertIsNone(bar.find(normalize("ガチ"))[0])                          # two characters: too short to guess
+        # more than one known text it could be the start of: no guess
+        self.assertIsNone(Known({normalize("シアター1"): "a", normalize("シアター2"): "b"}).find(normalize("シアター"))[0])
 
     def test_glossary_term_wins_a_tie_and_old_picture_readings_are_not_reused(self):
         # real readings (1.2.0 test): 妨書 for the Disrupt role (妨害) showed "Block", an old misread
@@ -1365,6 +1375,18 @@ class GlossaryNames(unittest.TestCase):
             self.assertEqual([t.en for t in g.matches("響、胡桃と組め。")], ["Komomo", "Hibiki"])
             self.assertEqual(g.matches("それは影響が大きい。"), [])
 
+    def test_two_kanji_names_before_an_item(self):
+        # costume and item names are the character's name followed by the item (閃光水着サングラス): Senko,
+        # not "Flash Swimsuit Shades"; a kanji right before the name still means another word
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "g.tsv"
+            p.write_text("ja\ten\tkind\n閃光\tSenko\tname\n響\tHibiki\tname\n", encoding="utf-8")
+            g = Glossary(p)
+            self.assertEqual([t.en for t in g.matches("閃光水着サングラス")], ["Senko"])
+            self.assertEqual([t.en for t in g.matches("閃光の髪型")], ["Senko"])
+            self.assertEqual(g.matches("大閃光が走った"), [])
+            self.assertEqual(g.matches("響子と話す"), [])                       # one kanji: on its own only
+
 
 class GlossaryLanguages(unittest.TestCase):
     def test_language_columns_in_prompt_and_check(self):
@@ -1387,8 +1409,101 @@ class GlossaryLanguages(unittest.TestCase):
         from tlsvc.paths import DEFAULTS
         g = Glossary(DEFAULTS / "glossary.tsv")
         forms = {t.ja: t.form("pt-BR") for t in g.terms}
-        self.assertEqual((forms["忍務"], forms["忍魂"], forms["紅姫"]), ("Missão", "Alma Shinobi", None))
+        self.assertEqual((forms["忍務"], forms["忍魂"], forms["紅姫"]), ("Missão", "Alma Shinovi", None))
         self.assertEqual(g.matches("シノネクパスを購入")[0].en, "Shinonex Pass")    # the longer term wins
+
+    def test_player_feedback_terms(self):
+        # 2026-12-02: the game's own spelling is Shinovi; 繚 is Ryo; short school names
+        from tlsvc.paths import DEFAULTS
+        g = Glossary(DEFAULTS / "glossary.tsv")
+        self.assertEqual(g.exact("忍"), "Shinovi")
+        self.assertNotIn("忍", [t.ja for t in g.matches("忍者の忍法")])        # 忍 is a whole-label only
+        self.assertEqual(g.exact("繚"), "Ryo")
+        self.assertEqual([t.en for t in g.matches("強敵メダル(繚)")], ["Boss Medal", "(Ryo)"])
+        self.assertEqual([t.en for t in g.matches("陰スタイルの物攻を30%アップ")], ["Yin Style"])
+        self.assertEqual({t.en for t in g.matches("閃光<x1>月閃制服</x1>")}, {"Senko", "Gessen"})
+        self.assertEqual([t.en for t in g.matches("忍結界を張る")], ["Shinovi Barrier"])
+        self.assertEqual([t.en for t in g.matches("選抜メンバー")], ["Elite"])
+        self.assertFalse(any("Shinobi" in t.en for t in g.terms if t.kind != "title"))
+
+
+class GlossaryRefresh(unittest.TestCase):
+    """Machine translations made before a glossary fix are found and redone in the background."""
+
+    def _tm(self, d):
+        p = Path(d) / "tm.sqlite"
+        tm = TM(p, "en")
+
+        def add(src, tr, status="provisional", version="old", origin="runtime"):
+            e = tm.add_source(src, origin, "ref")
+            tm.set_translation(e, tr, status, "manual" if status == "locked" else "fake:m", glossary_version=version)
+            return e
+        ids = {
+            "stale": add("強敵メダル(陰)", "Strong Enemy Medal (Dark)"),
+            "agrees": add("強敵メダル(陽)", "Strong Enemy Medal (Yang)"),
+            "locked": add("体力(陰)", "Stamina (Dark)", status="locked"),
+            "in_file": add("物攻(陰)", "P.ATK (Dark)"),
+            "current": add("術攻(陰)", "N.ATK (Dark)", version=None),
+            "story": add("蛇女の選抜メンバー。", "The snake girls' select members.", origin="story"),
+        }
+        tm.commit()
+        return p, tm, ids
+
+    def test_finds_only_machine_translations_missing_a_term(self):
+        from tlsvc import refresh
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d) / "g.tsv"
+            g.write_text("ja\ten\tkind\n(陰)\t(Yin)\tterm\n(陽)\t(Yang)\tterm\n蛇女\tHebijo\tschool\n選抜\tElite\tterm\n",
+                         encoding="utf-8")
+            gl = Glossary(g)
+            p, tm, ids = self._tm(d)
+            tm.con.execute("UPDATE translations SET glossary_version=? WHERE entry_id=?", (gl.version, ids["current"]))
+            found = refresh.disagreeing(tm, gl, skip={"物攻(陰)"})
+            tm.close()
+        self.assertEqual([(f[1], f[2]) for f in found], [("強敵メダル(陰)", "runtime"), ("蛇女の選抜メンバー。", "story")])
+
+    def test_redone_in_the_background_and_sent_to_the_game(self):
+        import time
+        from tlsvc import live as live_mod, refresh
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d) / "g.tsv"
+            g.write_text("ja\ten\tkind\n(陰)\t(Yin)\tterm\n蛇女\tHebijo\tschool\n選抜\tElite\tterm\n", encoding="utf-8")
+            gl = Glossary(g)
+            p, tm, ids = self._tm(d)
+            tm.con.execute("UPDATE translations SET glossary_version=? WHERE entry_id=?", (gl.version, ids["current"]))
+            tm.commit()
+            items = refresh.disagreeing(tm, gl, skip={"物攻(陰)"})
+            tm.close()
+
+            class Answers(FakeProvider):
+                def translate_masked(self, masked, *a, **k):
+                    return {"強敵メダル(陰)": "Strong Enemy Medal (Yin)"}.get(masked, "The snake girls' select members.")
+            old = live_mod.TM_PATH, live_mod.SESSIONS, live_mod.GLOSSARY
+            live_mod.TM_PATH, live_mod.SESSIONS, live_mod.GLOSSARY = p, Path(d) / "sessions", g
+            try:
+                replies = []
+                lt = live_mod.LiveTranslator(Answers("en", ""), lambda s, t: replies.append((s, t)), lambda *a: None)
+                lt.start()
+                lt.refresh(items)
+                for _ in range(50):
+                    if lt.stats["refreshed"] >= 1 and not lt._redo:
+                        break
+                    time.sleep(0.1)
+                time.sleep(0.2)
+                lt.stop()
+            finally:
+                live_mod.TM_PATH, live_mod.SESSIONS, live_mod.GLOSSARY = old
+            tm = TM(p, "en")
+            try:
+                self.assertEqual(replies, [("強敵メダル(陰)", "Strong Enemy Medal (Yin)")])
+                self.assertEqual(tm.lookup("強敵メダル(陰)")["glossary_version"], gl.version)
+                same = tm.lookup("蛇女の選抜メンバー。")             # same wording again: kept, not retried next time
+                self.assertEqual((same["translation"], same["glossary_version"]),
+                                 ("The snake girls' select members.", gl.version))
+                self.assertEqual(tm.lookup("体力(陰)")["translation"], "Stamina (Dark)")    # locked: never touched
+                self.assertEqual(refresh.disagreeing(tm, gl, skip={"物攻(陰)"}), [])
+            finally:
+                tm.close()
 
 
 class ShippedFiles(unittest.TestCase):
@@ -1442,6 +1557,404 @@ class LiveDictionaryOnly(unittest.TestCase):
             tm = TM(p, "en")
             self.assertEqual(tm.lookup("新しい文")["status"], "new")              # remembered for later
             tm.close()
+
+
+def _workshop_env(d, ready_pairs=(), own_pairs=(), glossary="ja\ten\tkind\n"):
+    """A memory, glossary and translation files in `d` (Path); returns (Workshop, restore)."""
+    from tlsvc import packs, workshop
+    old = packs.READY, packs.TRANSLATIONS
+    packs.READY, packs.TRANSLATIONS = d / "ready", d / "own"
+    (d / "g.tsv").write_text(glossary, encoding="utf-8")
+    if ready_pairs:
+        packs.write(d / "ready" / "ShinobiNexus-translation-en.txt", "en", ready_pairs)
+    if own_pairs:
+        packs.write(d / "own" / "friend-en.txt", "en", own_pairs)
+
+    def restore():
+        packs.READY, packs.TRANSLATIONS = old
+    return workshop.Workshop(d / "tm.sqlite", d / "g.tsv", "en"), restore
+
+
+class Workshop(unittest.TestCase):
+    def test_lines_from_memory_and_files_and_what_wins(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tm = TM(d / "tm.sqlite")
+            tm.set_translation(tm.add_source("閉じる", "runtime", "x"), "Shut", "provisional", "fake")
+            tm.set_translation(tm.add_source("開く", "runtime", "x"), "Open it", "provisional", "fake")
+            tm.add_source("新しい", "story", "Speaker: 紅姫.")
+            tm.close()
+            ws, restore = _workshop_env(d, ready_pairs=[("閉じる", "Close"), ("戻る", "Back")],
+                                        own_pairs=[("開く", "Open")], glossary="ja\ten\tkind\n物防\tP.DEF\tlabel\n")
+            try:
+                ws.load()
+                L = ws.lines
+                self.assertEqual((L["閉じる"].text, L["閉じる"].kind, L["閉じる"].memory), ("Close", "machine", "Shut"))
+                self.assertEqual((L["戻る"].kind, L["戻る"].origin, L["戻る"].where),
+                                 ("machine", "ready", "Ready-made file"))
+                self.assertEqual((L["開く"].text, L["開く"].kind, L["開く"].file), ("Open", "file", "friend-en.txt"))
+                self.assertEqual((L["新しい"].kind, L["新しい"].where, L["新しい"].ref), ("missing", "Story", "Speaker: 紅姫."))
+                self.assertEqual(ws.counts()["missing"], 1)
+                # a person's line wins over the ready-made and the player's files, in the game too
+                ws.edit("閉じる", "Close window")
+                ws.edit("開く", "Open up")
+                self.assertEqual((L["閉じる"].text, L["閉じる"].kind), ("Close window", "checked"))
+                self.assertEqual((L["開く"].text, L["開く"].kind), ("Open up", "checked"))
+                from tlsvc import dictionary
+                old = dictionary.TM_PATH, dictionary.GLOSSARY
+                dictionary.TM_PATH, dictionary.GLOSSARY = d / "tm.sqlite", d / "g.tsv"
+                try:
+                    t = dictionary.table("en")
+                finally:
+                    dictionary.TM_PATH, dictionary.GLOSSARY = old
+                self.assertEqual((t["閉じる"], t["開く"], t["戻る"]), ("Close window", "Open up", "Back"))
+                # unchecked: the text stays (it still replaces the files) but the model may redo it
+                ws.uncheck(["閉じる"])
+                self.assertEqual((L["閉じる"].text, L["閉じる"].kind), ("Close window", "redone"))
+                # back to the file's line
+                ws.forget(["閉じる", "開く"])
+                self.assertEqual((L["閉じる"].text, L["閉じる"].kind), ("Close", "machine"))
+                self.assertEqual((L["開く"].text, L["開く"].kind), ("Open", "file"))
+                with self.assertRaises(ValueError):
+                    ws.edit("戻る", "  ")
+            finally:
+                restore()
+
+    def test_translate_missing_and_redo_never_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tm = TM(d / "tm.sqlite")
+            tm.add_source("新しい文。", "story", "Narration.")
+            tm.set_translation(tm.add_source("戻る", "runtime", "x"), "Go back", "locked", "manual")
+            tm.close()
+            ws, restore = _workshop_env(d, ready_pairs=[("閉じる", "Close"), ("戻る", "Back")])
+            try:
+                ws.load()
+                prov = FakeProvider("en", "Model says hi")
+                ok, failed = ws.translate(prov, ["新しい文。", "閉じる", "戻る"])
+                self.assertEqual((ok, failed), (2, 0))
+                self.assertEqual(len(prov.calls), 2)                       # the checked line wasn't sent
+                L = ws.lines
+                self.assertEqual((L["新しい文。"].text, L["新しい文。"].kind, L["新しい文。"].memory_status),
+                                 ("Model says hi", "machine", "provisional"))
+                self.assertEqual((L["閉じる"].text, L["閉じる"].kind), ("Model says hi", "redone"))   # replaces the file
+                self.assertEqual((L["戻る"].text, L["戻る"].kind), ("Go back", "checked"))
+                ws.load()                                                   # the same after reading it all again
+                self.assertEqual((ws.lines["閉じる"].text, ws.lines["閉じる"].kind), ("Model says hi", "redone"))
+                ws.edit("新しい文。", "A new sentence.")
+                # a newer ready-made file with another line there: it wins over the redone line, not over
+                # a person's
+                from tlsvc import dictionary, packs
+                packs.write(d / "ready" / "ShinobiNexus-translation-en.txt", "en",
+                            [("閉じる", "Close (v2)"), ("戻る", "Back"), ("新しい文。", "New sentence (v2).")])
+                ws.load()
+                L = ws.lines
+                self.assertEqual((L["閉じる"].text, L["閉じる"].kind, L["閉じる"].memory),
+                                 ("Close (v2)", "machine", "Model says hi"))
+                self.assertEqual((L["新しい文。"].text, L["新しい文。"].kind), ("A new sentence.", "checked"))
+                old = dictionary.TM_PATH, dictionary.GLOSSARY
+                dictionary.TM_PATH, dictionary.GLOSSARY = d / "tm.sqlite", d / "g.tsv"
+                try:
+                    t = dictionary.table("en")
+                finally:
+                    dictionary.TM_PATH, dictionary.GLOSSARY = old
+                self.assertEqual((t["閉じる"], t["新しい文。"], t["戻る"]), ("Close (v2)", "A new sentence.", "Go back"))
+            finally:
+                restore()
+
+    def test_import_corrections_machine_and_texts(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tm = TM(d / "tm.sqlite")
+            tm.set_translation(tm.add_source("戻る", "runtime", "x"), "Go back", "locked", "manual")
+            tm.close()
+            ws, restore = _workshop_env(d, ready_pairs=[("閉じる", "Close"), ("開く", "Open"), ("戻る", "Back")])
+            try:
+                ws.load()
+                pairs = [("閉じる", "Close"),           # the ready-made line (a phone export has those): skipped
+                         ("開く", "Open the box"),      # a correction
+                         ("戻る", "Return"),            # differs from the player's checked line: kept
+                         ("決定", ""),                  # a text without translation: added to translate later
+                         ("取消", "Cancel")]
+                c = ws.import_pairs(pairs, as_checked=True, name="friend.txt")
+                self.assertEqual(c, {"texts": 5, "new_texts": 2, "changed": 2, "same": 1, "kept_checked": 1})
+                ws.load()
+                L = ws.lines
+                self.assertEqual((L["開く"].text, L["開く"].kind), ("Open the box", "checked"))
+                self.assertEqual((L["戻る"].text, L["戻る"].kind), ("Go back", "checked"))
+                self.assertEqual((L["決定"].kind, L["決定"].where), ("missing", "Imported"))
+                self.assertEqual(L["取消"].kind, "checked")
+                ws.import_pairs([("取消", "Abort")], as_checked=False, name="machine.txt", replace_checked=True)
+                ws.load()
+                self.assertEqual((ws.lines["取消"].text, ws.lines["取消"].kind), ("Abort", "redone"))
+            finally:
+                restore()
+
+    def test_exports_and_filters(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tm = TM(d / "tm.sqlite")
+            tm.set_translation(tm.add_source("蛇女の生徒", "story", "x"), "Snake girl student", "provisional", "fake")
+            tm.set_translation(tm.add_source("ニュース本文", "web", "x"), "News text", "provisional", "fake")
+            tm.set_translation(tm.add_source("物防", "runtime", "x"), "Physical Defense", "provisional", "fake")
+            tm.close()
+            gl = "ja\ten\tkind\n蛇女\tHebijo\tterm\n物防\tP.DEF\tlabel\n"
+            ws, restore = _workshop_env(d, ready_pairs=[("閉じる", "Close")], glossary=gl)
+            try:
+                ws.load()
+                ws.edit("閉じる", "Close it")
+                L = ws.lines
+                self.assertEqual(L["物防"].kind, "glossary")
+                self.assertEqual(L["蛇女の生徒"].warnings, ["glossary: 蛇女 should be 'Hebijo'"])
+                self.assertEqual([ln.source for ln in ws.find(disagree=True)], ["蛇女の生徒"])
+                term = next(t for t in ws.gl.terms if t.ja == "蛇女")
+                self.assertEqual([ln.source for ln in ws.find(term=term)], ["蛇女の生徒"])
+                label = next(t for t in ws.gl.terms if t.ja == "物防")
+                self.assertEqual([ln.source for ln in ws.find(term=label)], ["物防"])
+                self.assertEqual([ln.source for ln in ws.find(text="close it")], ["閉じる"])
+                # the phone has the ready-made file and the glossary: only the rest, and no news pages
+                self.assertEqual(ws.for_phone(), [("蛇女の生徒", "Snake girl student"), ("閉じる", "Close it")])
+                self.assertEqual(ws.corrections(), [("閉じる", "Close it")])
+                self.assertNotIn("ニュース本文", dict(ws.full()))
+            finally:
+                restore()
+
+    def test_no_double_space_around_tags(self):
+        from tlsvc.protect import tidy_spaces
+        self.assertEqual(tidy_spaces('A Mission to obtain the <style="OR_01">Anvil </style> for weapon mastery'),
+                         'A Mission to obtain the <style="OR_01">Anvil</style> for weapon mastery')
+        self.assertEqual(tidy_spaces('Increase by <style="OR_01">{0}% </style>'), 'Increase by <style="OR_01">{0}%</style>')
+        self.assertEqual(tidy_spaces('Get the <style="OR_01"> Anvil</style>!'), 'Get the <style="OR_01">Anvil</style>!')
+        for kept in ('Use <sprite=3> x5', 'line <br> next', 'Anvil </style>for', 'plain  text', 'Close'):
+            self.assertEqual(tidy_spaces(kept), kept)
+
+    def test_hand_edits_keep_placeholders(self):
+        from tlsvc.workshop import edit_problems
+        src = '陰スタイルの物攻を<style="OR_01">{0}％</style>アップ'
+        self.assertEqual(edit_problems(src, 'Yin Style P.ATK <style="OR_01">+{0}%</style>'), ([], []))
+        errors, _ = edit_problems(src, 'Yin Style P.ATK <style="OR_01">+30%</style>')
+        self.assertEqual(errors, ["missing {0} (the game puts a number or name there)"])
+        errors, warnings = edit_problems(src, "Yin Style P.ATK +{0}%")
+        self.assertEqual((errors, warnings), ([], ['formatting missing: </style> <style="or_01">']))
+        self.assertEqual(edit_problems("{player}、おはよう<br>今日も", "Morning, {player}.<br>Today too"), ([], []))
+        self.assertEqual(edit_problems("{player}、おはよう", "Morning, {name}.")[0],
+                         ["missing {player} (the game puts a number or name there)", "not in the Japanese: {name}"])
+
+    def test_read_pairs_keeps_lines_without_translation(self):
+        from tlsvc import workshop
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "ShinobiNexus-untranslated-pt-BR.txt"
+            p.write_text("// title: Lines still in Japanese\n決定=\n閉じる=Fechar\n// note\n", encoding="utf-8")
+            self.assertEqual(workshop.read_pairs(p), ("pt-BR", "Lines still in Japanese",
+                                                      [("決定", ""), ("閉じる", "Fechar")]))
+
+
+def _bundle(objects):
+    """A minimal Unity asset bundle (UnityFS, LZ4) holding one serialized file (format 22) with these
+    objects: (class_id, [(field type, field name)], [field values]); fields are strings or ints."""
+    import struct
+    import lz4.block
+
+    strings, offsets = bytearray(), {}
+
+    def s(name):
+        if name not in offsets:
+            offsets[name] = len(strings)
+            strings.extend(name.encode() + b"\0")
+        return offsets[name]
+
+    def blob(nodes):
+        body = b"".join(struct.pack("<HBBIIiiiQ", 1, lvl, 0, s(t), s(n), -1, i, meta, 0)
+                        for i, (lvl, t, n, meta) in enumerate(nodes))
+        return struct.pack("<ii", len(nodes), len(strings)) + body + bytes(strings)
+
+    types, datas = [], []
+    for class_id, fields, values in objects:
+        strings.clear()
+        offsets.clear()
+        nodes = [(0, "Obj", "Base", 0)]
+        data = bytearray()
+        for (ft, fn), v in zip(fields, values):
+            if ft == "string":
+                nodes += [(1, "string", fn, 0x4000), (2, "Array", "Array", 0x4000), (3, "int", "size", 0),
+                          (3, "char", "data", 0)]
+                b = v.encode() if isinstance(v, str) else v
+                data += struct.pack("<i", len(b)) + b + b"\0" * (-len(b) % 4)
+            else:
+                nodes.append((1, "int", fn, 0))
+                data += struct.pack("<i", v)
+        t = struct.pack("<i?h", class_id, False, -1) + (b"\0" * 16 if class_id == 114 else b"") + b"\0" * 16
+        types.append(t + blob(nodes) + struct.pack("<i", 0))
+        datas.append(bytes(data))
+    meta = b"6000.3.23f1\0" + struct.pack("<i?i", 19, True, len(types)) + b"".join(types)
+    meta += struct.pack("<i", len(datas))
+    head_len = 48
+    entries, start = b"", 0
+    for i, data in enumerate(datas):
+        entries += b"\0" * (-(head_len + len(meta) + len(entries)) % 4)
+        entries += struct.pack("<qqIi", i + 1, start, len(data), i)
+        start += len(data) + (-len(data) % 8)
+    meta += entries + struct.pack("<iii", 0, 0, 0) + b"\0"
+    data_offset = head_len + len(meta)
+    data_offset += -data_offset % 16
+    body = b"".join(d + b"\0" * (-len(d) % 8) for d in datas)
+    sf = bytearray(struct.pack(">iiii", 0, 0, 22, 0) + b"\0\0\0\0" + struct.pack(">Iqqq", len(meta), 0, data_offset, 0))
+    sf += meta + b"\0" * (data_offset - head_len - len(meta)) + body
+    struct.pack_into(">q", sf, 24, len(sf))
+    raw = bytes(sf)
+    comp = lz4.block.compress(raw, store_size=False)
+    info = bytes(16) + struct.pack(">i", 1) + struct.pack(">IIH", len(raw), len(comp), 2)
+    info += struct.pack(">i", 1) + struct.pack(">qqI", 0, len(raw), 4) + b"CAB-test\0"
+    cinfo = lz4.block.compress(info, store_size=False)
+    head = bytearray(b"UnityFS\0" + struct.pack(">I", 8) + b"5.x.x\0" + b"6000.3.23f1\0")
+    size_at = len(head)
+    head += struct.pack(">qIII", 0, len(cinfo), len(info), 0x200 | 2)
+    head += b"\0" * (-len(head) % 16)
+    head += cinfo
+    head += b"\0" * (-len(head) % 16)
+    out = bytearray(head + comp)
+    struct.pack_into(">q", out, size_at, len(out))
+    return bytes(out)
+
+
+class GameFiles(unittest.TestCase):
+    def test_reads_text_from_a_bundle(self):
+        import msgpack
+        from tlsvc import unity
+        sheet = msgpack.packb({"Close": "閉じる", "Open": "開く", "Id": "abc"})
+        data = _bundle([
+            (49, [("string", "m_Name"), ("string", "m_Script")], ["Common", sheet]),
+            (114, [("string", "m_Name"), ("int", "m_Enabled"), ("string", "m_text")], ["Label", 1, "決定する"]),
+            (28, [("int", "m_Width")], [4]),                        # a texture: never read
+        ])
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.bundle"
+            p.write_bytes(data)
+            notes = {}
+            recs = unity.bundle_texts(p, notes)
+            (Path(d) / "junk.bundle").write_bytes(b"not a bundle at all")
+            self.assertEqual(unity.bundle_texts(Path(d) / "junk.bundle", notes), [])
+        self.assertEqual(recs, [
+            {"kind": "sheet", "asset": "Common", "key": "Close", "text": "閉じる"},
+            {"kind": "sheet", "asset": "Common", "key": "Open", "text": "開く"},
+            {"kind": "mono", "asset": "Label", "path": "m_text", "text": "決定する"}])
+        self.assertEqual(notes, {"not a UnityFS bundle": 1})
+
+    def test_collect_story_context_and_kinds(self):
+        from tlsvc import gametext
+        gl = Glossary(Path(tempfile.gettempdir()) / "no-such-glossary.tsv")
+        recs = [
+            {"kind": "mono", "asset": "Text_ADV_001", "path": "_text[0].name", "text": "紅姫"},
+            {"kind": "mono", "asset": "Text_ADV_001", "path": "_text[0].message", "text": "おはよう。"},
+            {"kind": "mono", "asset": "Text_ADV_001", "path": "_text[1].message", "text": "今日は晴れ。"},
+            {"kind": "mono", "asset": "Text_ADV_TEST", "path": "_text[0].message", "text": "テスト"},
+            {"kind": "mono", "asset": "Home", "path": "rows[3].message", "text": "先生！"},
+            {"kind": "mono", "asset": "Q", "path": "_message1", "text": "はい"},
+            {"kind": "sheet", "asset": "Common", "key": "Close", "text": "閉じる", "local": True},
+            {"kind": "mono", "asset": "Btn", "path": "m_text", "text": "決定", "local": True},
+            {"kind": "mono", "asset": "X", "path": "FacialDataMap.m_Keys[0]", "text": "笑顔"},
+        ]
+        items = gametext.collect(recs, gl)
+        by = {i["text"]: (i["origin"], i["ref"]) for i in items}
+        self.assertEqual(by["紅姫"], ("speaker", ""))
+        self.assertEqual(by["閉じる"], ("sheet", "Common/Close"))
+        self.assertEqual(by["決定"][0], "prefab")
+        self.assertEqual(by["先生！"][0], "home")
+        self.assertEqual(by["はい"][0], "choice")
+        self.assertEqual(by["おはよう。"], ("story", "Speaker: 紅姫."))
+        self.assertTrue(by["今日は晴れ。"][1].startswith("Narration. For context only") and "おはよう。" in by["今日は晴れ。"][1])
+        self.assertNotIn("テスト", by)                                    # test scenes
+        self.assertNotIn("笑顔", by)                                      # identifiers, not display text
+
+
+class PhoneAdb(unittest.TestCase):
+    def test_picks_the_device_with_the_app_and_copies_into_its_folder(self):
+        from tlsvc import phone
+        calls = []
+
+        def run(args, timeout):
+            calls.append(args)
+            if args[:1] == ["devices"]:
+                connected = any(a[:1] == ["connect"] for a in calls)
+                return 0, "List of devices attached\n" + ("emulator-5554 device product:x model:Pixel_9 device:x\n"
+                                                          "127.0.0.1:16384 device model:MuMu\n" if connected else ""), ""
+            if "pm" in args:
+                return (0, "package:/data/app/x/base.apk\n", "") if args[1] == "127.0.0.1:16384" else (1, "", "")
+            return 0, "", ""
+        adb = phone.Adb("adb.exe", runner=run)
+        self.assertEqual(adb.pick(), ("127.0.0.1:16384", "MuMu"))
+        self.assertIn(["connect", "127.0.0.1:16384"], calls)                   # emulators connected when none listed
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.txt"
+            f.write_text("a=b\n", encoding="utf-8")
+            where = adb.push_file("127.0.0.1:16384", f, "pc workshop/en")
+        self.assertEqual(where, f"{phone.FILES}/own/pc workshop_en.txt")
+        self.assertEqual(calls[-1], ["-s", "127.0.0.1:16384", "push", str(f), where])
+
+    def test_no_device_or_no_app(self):
+        from tlsvc import phone
+        adb = phone.Adb("adb.exe", runner=lambda args, t: (0, "List of devices attached\n", ""))
+        with self.assertRaises(phone.PhoneError):
+            adb.pick()
+        adb = phone.Adb("adb.exe", runner=lambda args, t: (0, "List of devices attached\nX device model:P\n", "")
+                        if args[0] == "devices" else (1, "", ""))
+        with self.assertRaisesRegex(phone.PhoneError, "isn't installed on P"):
+            adb.pick()
+
+
+class Publish(unittest.TestCase):
+    def test_index_keeps_other_languages_and_upload_order(self):
+        import json
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from tlsvc import publish, ready
+        log = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, obj=None):
+                body = json.dumps(obj).encode() if obj is not None else b""
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                log.append(("GET", self.path))
+                self._send(404, {"message": "Not Found"})
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(n)
+                log.append(("POST", self.path.split("?")[0], self.path.split("name=")[-1]))
+                if self.path.endswith("/releases"):
+                    log.append(("release", json.loads(body)["make_latest"]))
+                    self._send(201, {"id": 7, "assets": [], "html_url": "https://example/rel"})
+                else:
+                    self._send(201, {"name": self.path.split("name=")[-1], "size": len(body)})
+
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                path = publish.write_file(Path(d), "en", [("閉じる", "Close"), ("開く", "Open")], "Full English")
+                current = ready.parse_index({"format": 1, "files": [
+                    {"language": "pt-BR", "file": "ShinobiNexus-translation-pt-BR.txt", "size": 10, "sha256": "a" * 64},
+                    {"language": "en", "file": "ShinobiNexus-translation-en.txt", "size": 5, "sha256": "b" * 64}]})
+                index = publish.merged_index(current, path, "Full English", "note")
+                self.assertEqual([(f["language"], f["lines"]) for f in index["files"]], [("en", 2), ("pt-BR", 0)])
+                url = f"http://127.0.0.1:{srv.server_port}"
+                out = publish.upload("me/repo", [path], index, "tok", api=url, uploads=url, log=lambda m: None)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual(out, "https://example/rel")
+        self.assertEqual(log, [("GET", "/repos/me/repo/releases/tags/translations"),
+                               ("POST", "/repos/me/repo/releases", "/repos/me/repo/releases"), ("release", "false"),
+                               ("POST", "/repos/me/repo/releases/7/assets", "ShinobiNexus-translation-en.txt"),
+                               ("POST", "/repos/me/repo/releases/7/assets", "index.json")])
 
 
 if __name__ == "__main__":

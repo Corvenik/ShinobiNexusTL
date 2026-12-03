@@ -34,11 +34,24 @@ Adapted, with changes, in this project:
 preprocessing, recognition and box merging. Changes: models come from the app's own verified
 download, OpenCV's resize is replaced by an equivalent numpy one, CPU only with two threads.
 
+## UnityPy
+
+- Source: https://github.com/K0lb3/UnityPy
+- Copyright (c) 2019-2021 K0lb3
+- License: MIT (full text in `licenses/UnityPy-LICENSE.txt`)
+
+`service/tlsvc/unity.py` (the translation workshop's game scan) re-implements, read only, the parts of
+UnityPy 1.25 that finding text needs: the UnityFS container (`files/BundleFile.py`), serialized files
+(`files/SerializedFile.py`), type trees and reading objects through them (`helpers/TypeTreeNode.py`,
+`helpers/TypeTreeHelper.py`, including `[SerializeReference]` data). The Android app's reader/writer
+(`core/UnityFs.kt`, `SerializedFile.kt`, `TypeTree.kt`) is a port of the same parts.
+
 ## Runtime libraries
 
 Bundled in the installer, each under its own license: ONNX Runtime (MIT, Microsoft), NumPy (BSD-3-Clause),
 FlatBuffers and Protocol Buffers (Apache-2.0 / BSD-3-Clause), PySide6 / Qt (LGPLv3), Frida (wxWindows
-Library Licence), and the Python packages listed in `service/requirements.lock.txt`.
+Library Licence), python-lz4 and the LZ4 library (BSD), msgpack (Apache-2.0), and the Python packages listed in
+`service/requirements.lock.txt`.
 
 ## DMMGamePlayerFastLauncher
 

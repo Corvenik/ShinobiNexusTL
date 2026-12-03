@@ -82,13 +82,35 @@ break, `\=` an equals sign. Lines starting with `//` are comments; `// language:
   data folder.
 - **Your own files:** the `translations` folder in the install folder (**Open translations folder**
   in the app). Every file there is used for its language.
-- **What wins:** your own files, then the glossary's exact terms (names, stat labels), then the
-  ready-made translation, then the app's own translations. Text that isn't in any of them is
-  translated by your engine.
+- **What wins:** lines you wrote or checked in the workshop, then your own files, then the glossary's
+  exact terms (names, stat labels), then the ready-made translation, then the app's own translations.
+  Text that isn't in any of them is translated by your engine.
 - **Several files of your own:** they're combined in name order; a later file wins where both have a
   line.
 - **Sharing:** **Export my translations…** saves everything you have (files plus your own dictionary)
   as one file anyone can import. To use a better translation, replace the file and that's it.
+
+## Translation workshop
+
+**Language → Translation workshop…** shows every known text of the game in one table: the Japanese,
+the translation the game shows, whether it's missing, the model's or checked by a person, and where
+it comes from.
+
+- **Correct a line:** double-click its translation, or select it and edit below. Your line is
+  *checked*: the model never replaces it, and it wins over every file. The app refuses an edit that
+  drops a `{0}`-style placeholder (the game fills in a number or name there).
+- **The model:** **Translate missing lines** and **Re-translate** use the local model only (nothing
+  is sent anywhere, no costs). A re-translated line replaces the file's line until a newer ready-made
+  file changes that line.
+- **Glossary tab:** how many lines use each term, how many don't use its form yet (⚠ in the table),
+  and **Re-translate its machine lines** after you change a term.
+- **Bring in:** **Scan the game (DMM)** reads the text in the game's files (read only, about a
+  minute); **Import a translation file…** takes a friend's corrections or the phone app's export;
+  **Get the phone's game text (adb)** reads it from the phone app over USB or wireless debugging.
+- **Send out:** changes reach the PC game at once while it runs (the next time it shows that text),
+  otherwise from the next Play. **Send to the phone (adb)** / **Export for the phone…** give the phone
+  app what this PC knows beyond the ready-made file; **Export my corrections…** saves only the lines
+  a person checked, to send to whoever makes the ready-made translation.
 
 ## Safety
 

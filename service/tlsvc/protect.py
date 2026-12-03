@@ -30,6 +30,20 @@ def protect(text: str):
     return MASK_RE.sub(sub, text), tokens
 
 
+_SP = "[ 　]"
+_SPACE_CLOSE = re.compile(f"{_SP}+(</[A-Za-z][^<>\\n]{{0,40}}>)(?={_SP}|$)")
+_SPACE_OPEN = re.compile(f"(?<={_SP})(<(?!/|sprite\\b|br\\b|space\\b)[A-Za-z][^<>\\n]{{0,80}}>){_SP}+")
+
+
+def tidy_spaces(text: str) -> str:
+    """No double space where the model put one on both sides of a formatting tag: "the
+    <style=…>Anvil </style> for" shows as "Anvil  for" (two spaces) in the game. Icons and line
+    breaks keep their spacing."""
+    if "<" not in text:
+        return text
+    return _SPACE_OPEN.sub(r"\1", _SPACE_CLOSE.sub(r"\1", text))
+
+
 def _is_tag(tok: str) -> bool:
     return tok.startswith("<")
 

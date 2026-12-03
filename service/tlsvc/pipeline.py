@@ -8,7 +8,7 @@ import re
 import time
 
 from .glossary import Glossary
-from .protect import outer_markup, protect, restore
+from .protect import outer_markup, protect, restore, tidy_spaces
 from .providers import EmptyOutput, unwrap_quotes
 
 
@@ -24,18 +24,23 @@ _RUBY = re.compile(r"(?:<line-height=[\d.]+%>)?([^<]*)<space=-?[\d.]+em><voffset
 
 def translate(prov, gl: Glossary, src: str, origin: str, ref: str):
     """Return (translation or None, checks dict). None means: do not use (checks say why)."""
+    text, checks = _route(prov, gl, src, origin, ref)
+    return (tidy_spaces(text) if text else text), checks
+
+
+def _route(prov, gl: Glossary, src: str, origin: str, ref: str):
     exact = gl.exact(src, getattr(getattr(prov, "target", None), "code", "en"))
     if exact:   # the whole text is a glossary term or label: its form, not the model's
         return exact, {"errors": [], "warnings": [], "seconds": 0.0, "attempts": 0, "glossary": True}
     if _RUBY.search(src):
-        return translate(prov, gl, _RUBY.sub(r"\1", src), origin, ref)
+        return _route(prov, gl, _RUBY.sub(r"\1", src), origin, ref)
     if origin == "story" and (_BR.search(src) or "\n" in src):
         # story lines wrap by themselves in the game's box (the hook drops their Japanese line breaks
         # too): the model gets the sentence whole instead of guessing where a break goes in English
-        return translate(prov, gl, _BR.sub("", src).replace("\n", ""), origin, ref)
+        return _route(prov, gl, _BR.sub("", src).replace("\n", ""), origin, ref)
     head, core, tail = outer_markup(src)
     if head:
-        text, checks = translate(prov, gl, core, origin, ref)
+        text, checks = _route(prov, gl, core, origin, ref)
         return (head + text + tail if text is not None else None), checks
     text, checks = _translate(prov, gl, src, origin, ref)
     if text is None and _BR.search(src):

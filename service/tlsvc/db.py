@@ -173,6 +173,12 @@ class TM:
             "ON CONFLICT(entry_id, lang) DO UPDATE SET checks=excluded.checks",
             (entry_id, self.lang, json.dumps(checks, ensure_ascii=False), now()))
 
+    def stamp_glossary(self, entry_id, version):
+        """Record that this translation was checked against glossary `version` (a redo that came
+        out the same, or failed, isn't tried again until the glossary changes)."""
+        self.con.execute("UPDATE translations SET glossary_version=? WHERE entry_id=? AND lang=?",
+                         (version, entry_id, self.lang))
+
     def clear_translation(self, entry_id, actor, note):
         row = self.get(entry_id)
         self.con.execute("DELETE FROM translations WHERE entry_id=? AND lang=?", (entry_id, self.lang))

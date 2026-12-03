@@ -31,6 +31,8 @@ def main():
     ap.add_argument("--lang")
     ap.add_argument("--seconds", type=int, help="test only: end the game after N seconds")
     ap.add_argument("--shots", type=int, nargs="*", default=[])
+    ap.add_argument("--wait", type=int, default=120,
+                    help="without --seconds: stay attached this many seconds (the game keeps running)")
     ap.add_argument("--force-live", nargs="*", default=[], help="test only: withhold these texts from dictionary and memory")
     ap.add_argument("--simulate-dmm", action="store_true",
                     help="test only: start the sandbox exe like DMM would (no Frida spawn), then attach")
@@ -87,7 +89,9 @@ def main():
             time.sleep(0.5)
         for pid, _ in game.processes():
             subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
-    done.wait(120)
+    if not done.wait(120 if a.seconds else a.wait):
+        c.stop()                     # detach; the game keeps running untranslated
+        done.wait(30)
     print(f"[final stats] {last_stats}")
 
 

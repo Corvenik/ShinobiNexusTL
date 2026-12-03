@@ -7,7 +7,16 @@
 //                 {type:'disable'}  {type:'config', fit:bool, webviewArgs:string}
 //                 {type:'resolution', width, height}: the player resized the window (option)
 // agent -> host : {kind:'ready'|'hooked'|'hook-missing'|'miss'|'stats'|'error'|'disabled', ...}
+//
+// Android (the Google Play version, run inside the launcher app): there is no host. The launcher loads
+// this file through Frida's gadget, whose config passes {dict: path} to rpc.exports.init; the dictionary
+// is read from that file ([[src, en], ...]) and messages go to the device log.
 
+const WINDOWS = Process.platform === 'windows';
+const GAME_MODULE = WINDOWS ? 'GameAssembly.dll' : 'libil2cpp.so';
+// Android with the PC app connected (a rooted emulator): it sends this file with `var SNTL_HOSTED = true;`
+// in front, and messages go both ways as on Windows (dictionary in, misses out, live translations in).
+const HOSTED = WINDOWS || (typeof SNTL_HOSTED !== 'undefined' && SNTL_HOSTED === true);
 const JP = /[぀-ヿ㐀-鿿ｦ-ﾟ]/;
 const DIGITS = /[0-9０-９]+(?:[.,][0-9０-９]+)*/g;
 const MAX_WAITERS_PER_TEXT = 32;
@@ -21,7 +30,7 @@ const waiting = new Map();       // Japanese -> [{h: weak gchandle, k: kind}]
 const ready = [];                // Japanese sources whose translation arrived (main thread applies)
 const reported = new Set();      // misses already sent this session
 const shown = new Map();         // component -> [visible length of the Japanese, of the translation]
-const stats = { hit: 0, miss: 0, applied: 0, errors: 0, fitted: 0, revealed: 0, story: 0 };
+const stats = { hit: 0, miss: 0, applied: 0, errors: 0, fitted: 0, narrowed: 0, revealed: 0, story: 0 };
 let enabled = true;
 let fitEnabled = true;
 let setResolution = null;        // UnityEngine.Screen.SetResolution(int, int, FullScreenMode)
@@ -30,15 +39,32 @@ const fitters = {};              // kind -> function(obj, source): make a transl
 let ga = null, api = null, cachedPtrOffset = -1;
 const kinds = {};                // kind -> {get: NativeFunction, getMi, set: NativeFunction, setMi, unityObject}
 
-function log(kind, data) { send(Object.assign({ kind: kind }, data || {})); }
+let statsShown = 0;
+let logFile = null;                // Android: files/sntl/hook.log, opened once the config names the folder
+let logEarly = [];
+function log(kind, data) {
+  const msg = Object.assign({ kind: kind }, data || {});
+  if (HOSTED) { send(msg); return; }
+  // device log: no misses (too many), stats every ~30 s
+  if (kind === 'miss' || (kind === 'stats' && statsShown++ % 15 !== 0)) return;
+  const line = '[sntl] ' + JSON.stringify(msg);
+  console.log(line);
+  if (logFile === null) { if (logEarly.length < 200) logEarly.push(line); return; }
+  try { logFile.write(line + '\n'); logFile.flush(); } catch (e) { /* the log is optional */ }
+}
 
 function fail(where, e) {
   stats.errors++;
   if (stats.errors <= 5) log('error', { where: where, message: String(e && e.stack || e) });
   if (stats.errors >= MAX_ERRORS && enabled) {
-    enabled = false;
-    log('disabled', { reason: 'too many errors (' + stats.errors + ')' });
+    disable('too many errors (' + stats.errors + ')');
   }
+}
+
+function disable(reason) {
+  enabled = false;
+  if (ownership.active !== null) ownership.active.writeS32(0);
+  log('disabled', { reason: reason });
 }
 
 // ---------- IL2CPP API ----------
@@ -62,6 +88,10 @@ function bindApi() {
     method_get_param_count: fn('il2cpp_method_get_param_count', 'uint32', ['pointer']),
     method_get_param: fn('il2cpp_method_get_param', 'pointer', ['pointer', 'uint32']),
     type_get_name: fn('il2cpp_type_get_name', 'pointer', ['pointer']),
+    class_get_type: fn('il2cpp_class_get_type', 'pointer', ['pointer']),
+    type_get_object: fn('il2cpp_type_get_object', 'pointer', ['pointer']),
+    object_get_class: fn('il2cpp_object_get_class', 'pointer', ['pointer']),
+    class_get_name: fn('il2cpp_class_get_name', 'pointer', ['pointer']),
     free: fn('il2cpp_free', 'void', ['pointer']),
     string_new_utf16: fn('il2cpp_string_new_utf16', 'pointer', ['pointer', 'int']),
     string_chars: fn('il2cpp_string_chars', 'pointer', ['pointer']),
@@ -293,9 +323,160 @@ function handleText(via, kind, self, s) {
 // box (交換pt "Exchange pt" on the gacha screen). Missing members = no fitting.
 const FIT_MIN = 0.65;
 const FIT_MIN_LABEL = 0.55;      // a short one-line label (tab, button) may shrink a little more: it can't wrap
+// A left-aligned one-line label (checkbox and radio labels, a quest name before "Recommended Power")
+// can have more content inside its own box: the box is wider than the Japanese, and the next option
+// or a number starts within it. Auto-size then sees room and the English runs under that content
+// ("As soon as rea", school names on top of each other). A right-aligned one grows to the left the
+// same way (推奨総合力 over the advantage icons in the formation header). So such a label may use its
+// box up to where other content starts in it, as laid out by the game: its siblings and their
+// children, and its parent's (the next radio option is the parent's sibling). Not smaller than
+// FIT_FLOOR of its size. A label whose box grows with its text (ContentSizeFitter) may use its
+// parent's width; in a box that scrolls long text (the leader skill) it isn't limited. Centred labels
+// (buttons, tabs) are left to their box.
+// Until 2026-12-02 evening the limit was 1.15x the Japanese text's width: English is wider than
+// Japanese, so nearly every label shrank, even with free space next to it (the leader skill went from
+// size 18 to 12 in a 1,158-wide scrolling box; measured in the game).
+const FIT_FLOOR = 0.5;
+const FIT_GAP = 6;               // kept free before the next content (layout units)
+// 'no limit' (Infinity is NaN in the game's script engine, measured: every comparison with it failed)
+const FAR = 1e9;
 
-function needsWrap(source) { return source.indexOf('\n') >= 0 || /<br\s*\/?>/i.test(source) || source.length > 20; }
+// prose: more than one line, or long. Visible characters only: a short label with a highlighted number
+// (絢スタイルの物攻を<style="OR_01">15％</style>アップ, a leader skill in a masked box that grows with
+// its text) is a label, so its width is limited instead.
+function needsWrap(source) { return source.indexOf('\n') >= 0 || /<br\s*\/?>/i.test(source) || visibleLength(source) > 20; }
 function fitMin(source) { return (source.indexOf('\n') < 0 && visibleLength(source) <= 8) ? FIT_MIN_LABEL : FIT_MIN; }
+
+// The game's layout, read where a label is fitted (UnityEngine.CoreModule; null if a member is missing:
+// labels are then left to their box's own auto-size).
+function bindLayout() {
+  const core = findImage('UnityEngine.CoreModule.dll');
+  const comp = findClass(core, 'UnityEngine', 'Component');
+  const tr = findClass(core, 'UnityEngine', 'Transform');
+  const rt = findClass(core, 'UnityEngine', 'RectTransform');
+  const go = findClass(core, 'UnityEngine', 'GameObject');
+  if (comp === null || tr === null || rt === null || go === null) return null;
+  const nf = (klass, name, params, ret, args) => {
+    const mi = findMethod(klass, name, params);
+    if (mi === null) return null;
+    try { const f = new NativeFunction(codePtr(mi), ret, args); return (...a) => f(...a, mi); } catch (e) { return null; }
+  };
+  const L = {
+    transform: nf(comp, 'get_transform', [], 'pointer', ['pointer', 'pointer']),
+    gameObject: nf(comp, 'get_gameObject', [], 'pointer', ['pointer', 'pointer']),
+    parent: nf(tr, 'get_parent', [], 'pointer', ['pointer', 'pointer']),
+    count: nf(tr, 'get_childCount', [], 'int', ['pointer', 'pointer']),
+    child: nf(tr, 'GetChild', ['System.Int32'], 'pointer', ['pointer', 'int', 'pointer']),
+    pos: nf(tr, 'get_localPosition', [], ['float', 'float', 'float'], ['pointer', 'pointer']),
+    scale: nf(tr, 'get_localScale', [], ['float', 'float', 'float'], ['pointer', 'pointer']),
+    rect: nf(rt, 'get_rect', [], ['float', 'float', 'float', 'float'], ['pointer', 'pointer']),
+    active: nf(go, 'get_activeInHierarchy', [], 'uint8', ['pointer', 'pointer']),
+    comps: nf(go, 'GetComponents', ['System.Type'], 'pointer', ['pointer', 'pointer', 'pointer']),
+  };
+  for (const k in L) if (L[k] === null) return null;
+  L.rtClass = rt;
+  L.compType = api.type_get_object(api.class_get_type(comp));
+  return L;
+}
+
+// a RectTransform's box in its parent's space [xMin, yMin, xMax, yMax]; null if it isn't one, is
+// hidden or has no size
+function layoutBox(L, t) {
+  if (t.isNull() || !api.object_get_class(t).equals(L.rtClass) || !L.active(L.gameObject(t))) return null;
+  const r = L.rect(t);
+  if (!(r[2] > 0.5 && r[3] > 0.5)) return null;
+  const p = L.pos(t), s = L.scale(t);
+  const x0 = p[0] + r[0] * s[0], y0 = p[1] + r[1] * s[1], x1 = x0 + r[2] * s[0], y1 = y0 + r[3] * s[1];
+  return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+}
+
+// a box in t's own space, seen from t's parent
+function layoutUp(L, t, b) {
+  if (b === null) return null;
+  const p = L.pos(t), s = L.scale(t);
+  const x0 = p[0] + b[0] * s[0], x1 = p[0] + b[2] * s[0], y0 = p[1] + b[1] * s[1], y1 = p[1] + b[3] * s[1];
+  return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+}
+
+function componentNames(L, t) {
+  const arr = L.comps(L.gameObject(t), L.compType);
+  if (arr.isNull()) return [];
+  const ps = Process.pointerSize;
+  const n = ps === 8 ? arr.add(3 * ps).readU64().toNumber() : arr.add(3 * ps).readU32();
+  const out = [];
+  for (let i = 0; i < n && i < 64; i++) {
+    const c = arr.add(4 * ps + i * ps).readPointer();
+    if (!c.isNull()) out.push(api.class_get_name(api.object_get_class(c)).readUtf8String());
+  }
+  return out;
+}
+
+// What limits a text in the game's layout, in the text's own units (like its preferred width):
+//   room   how wide a one-line label may be (align 1 left, 4 right), or FAR (no limit)
+//   left, right   how much of its box is covered from each side by content drawn on top of it
+//                 (a card's picture over the end of its description), for texts that wrap or centre
+// Content near it: its siblings and their children, and its parent's (the next radio option is the
+// parent's sibling). Something on the same line counts wherever it's drawn; something taller only
+// when it's drawn after the text (on top of it); something around the whole text is its background.
+function layoutLimits(L, obj, align) {
+  const none = { room: FAR, left: 0, right: 0 };
+  const t = L.transform(obj);
+  const self = layoutBox(L, t);
+  const parent = L.parent(t);
+  if (self === null || parent.isNull()) return none;
+  const grows = componentNames(L, t).indexOf('ContentSizeFitter') >= 0;
+  if (grows && componentNames(L, parent).indexOf('ScrollText') >= 0) return none;
+  const isRect = (x) => api.object_get_class(x).equals(L.rtClass);
+  let limR = FAR, limL = -FAR;           // where covering content starts (right) / ends (left)
+  const consider = (b, me, after) => {
+    if (b === null) return;
+    const overlap = Math.min(b[3], me[3]) - Math.max(b[1], me[1]);
+    if (overlap < 0.5 * (me[3] - me[1])) return;                       // not level with it
+    if (b[0] <= me[0] + 2 && b[2] >= me[2] - 2) return;                // around the whole text
+    if (!after && b[3] - b[1] > 3 * (me[3] - me[1])) return;           // a panel behind it
+    if (align & 1) {                               // left-aligned: whatever starts after its start
+      if (b[0] > me[0] + 2) limR = Math.min(limR, b[0] - me[0]);
+    } else if (align & 4) {                        // right-aligned: whatever ends before its end
+      if (b[2] < me[2] - 2) limL = Math.max(limL, b[2] - me[0]);
+    } else if (b[0] > me[0] + 2 && b[2] >= me[2] - 2) {                // centred: covered from the right
+      limR = Math.min(limR, b[0] - me[0]);
+    } else if (b[0] <= me[0] + 2 && b[2] < me[2] - 2) {                // or from the left
+      limL = Math.max(limL, b[2] - me[0]);
+    }
+  };
+  const scan = (space, skip, me) => {
+    const n = Math.min(L.count(space), 64);
+    let after = false;
+    for (let i = 0; i < n; i++) {
+      const c = L.child(space, i);
+      if (c.equals(skip)) { after = true; continue; }
+      if (!isRect(c)) continue;
+      consider(layoutBox(L, c), me, after);
+      const m = Math.min(L.count(c), 16);
+      for (let j = 0; j < m; j++) consider(layoutUp(L, c, layoutBox(L, L.child(c, j))), me, after);
+    }
+  };
+  scan(parent, t, self);                           // limits are kept relative to the text's left edge
+  const grand = L.parent(parent);
+  if (!grand.isNull() && isRect(parent)) scan(grand, parent, layoutUp(L, parent, self));
+  const sx = Math.abs(L.scale(t)[0]) || 1;
+  const w = self[2] - self[0];
+  let room = FAR;
+  if (align & 1) room = limR - FIT_GAP;
+  else if (align & 4) room = w - limL - FIT_GAP;
+  if (!grows) room = Math.min(room, w);
+  else if (isRect(parent)) {                       // its box follows the text: up to the parent's edge
+    const pr = L.rect(parent);
+    if (pr[2] > 0.5) room = Math.min(room, (align & 1) ? pr[0] + pr[2] - self[0] : (align & 4) ? self[2] - pr[0] : FAR);
+  }
+  const out = { room: room >= FAR ? FAR : Math.max(room / sx, 1), left: 0, right: 0, width: w / sx };
+  if (!grows) {
+    const right = limR >= FAR ? 0 : Math.max(0, w - limR + FIT_GAP);
+    const left = limL <= -FAR ? 0 : Math.max(0, limL + FIT_GAP);
+    if (left + right < 0.6 * w) { out.left = left / sx; out.right = right / sx; }   // else something's off
+  }
+  return out;
+}
 
 function bindFitters(tmpText, uText) {
   const nf = (klass, name, params, ret, args) => {
@@ -314,8 +495,76 @@ function bindFitters(tmpText, uText) {
     const getMax = nf(tmpText, 'get_fontSizeMax', [], 'float', ['pointer', 'pointer']);
     const getWrap = nf(tmpText, 'get_textWrappingMode', [], 'int', ['pointer', 'pointer']);
     const setWrap = nf(tmpText, 'set_textWrappingMode', ['TMPro.TextWrappingModes'], 'void', ['pointer', 'int', 'pointer']);
+    const getAlign = nf(tmpText, 'get_horizontalAlignment', [], 'int', ['pointer', 'pointer']);
+    const getPrefW = nf(tmpText, 'get_preferredWidth', [], 'float', ['pointer', 'pointer']);
+    // per component: its own auto-size maximum and the one set here, so that a component reused for
+    // another text starts again from its own size (and a new object at a reused address isn't confused)
+    const narrowed = new Map();
+    let layout = null;
+    try { layout = bindLayout(); } catch (e) { fail('layout-bind', e); }
+    if (layout === null) log('hook-missing', { label: 'UI layout reads: labels are only fitted to their own box' });
+    // per component: its limits, with the box they were measured for (a new object at a reused
+    // address, or a moved text, is measured again)
+    const limits = new Map();
+    const limitsOf = (obj, align) => {
+      const key = obj.toString();
+      const t = layout.transform(obj);
+      const r = layout.rect(t), p = layout.pos(t);
+      const sig = [align, r[0], r[2], p[0], p[1]].join(',');
+      const known = limits.get(key);
+      if (known !== undefined && known.sig === sig) return known;
+      const v = layoutLimits(layout, obj, align);
+      v.sig = sig;
+      if (limits.size > 5000) limits.clear();
+      limits.set(key, v);
+      return v;
+    };
+    const roomOf = (obj, align) => limitsOf(obj, align).room;
+    // a text that wraps or is centred, with part of its box under a picture or a button: margins keep
+    // it in the visible part (wrapping and auto-size then work within that)
+    const getMargin = nf(tmpText, 'get_margin', [], ['float', 'float', 'float', 'float'], ['pointer', 'pointer']);
+    const setMargin = nf(tmpText, 'set_margin', ['UnityEngine.Vector4'], 'void',
+                         ['pointer', ['float', 'float', 'float', 'float'], 'pointer']);
+    const clearOfCovers = (obj, source) => {
+      if (layout === null || getMargin === null || setMargin === null || getAlign === null) return;
+      const align = getAlign(obj);
+      if (!needsWrap(source) && (align & (1 | 4)) !== 0) return;     // one-line side labels: limitWidth
+      let lim;
+      try { lim = limitsOf(obj, align); } catch (e) { fail('layout', e); layout = null; return; }
+      if (!(lim.left > 0 || lim.right > 0)) return;
+      const m = getMargin(obj);                      // left, top, right, bottom
+      // a centred line that stays clear of the cover anyway keeps its centring (a short title)
+      if ((align & 2) && m[0] === 0 && m[2] === 0 && getPrefW !== null &&
+          getPrefW(obj) <= lim.width - 2 * Math.max(lim.left, lim.right)) return;
+      const want = [Math.max(m[0], lim.left), m[1], Math.max(m[2], lim.right), m[3]];
+      if (want[0] !== m[0] || want[2] !== m[2]) { setMargin(obj, want); stats.fitted++; }
+    };
+    // left- or right-aligned one-line label: no wider than the room it has in the game's layout
+    const limitWidth = (obj, source) => {
+      if (layout === null || getAlign === null || getPrefW === null || getMax === null || getMin === null) return;
+      // HorizontalAlignmentOptions: Left = 1, Center = 2, Right = 4
+      const align = getAlign(obj);
+      if (needsWrap(source) || (align & (1 | 4)) === 0 || !getAuto(obj)) return;
+      const key = obj.toString();
+      const was = narrowed.get(key);
+      const max = getMax(obj);
+      const base = was !== undefined && Math.abs(was.set - max) < 0.01 ? was.base : max;
+      if (!(base > 0)) return;
+      if (max !== base) setMax(obj, base);
+      let allowed;
+      try { allowed = roomOf(obj, align); } catch (e) { fail('layout', e); layout = null; return; }
+      const width = getPrefW(obj);                                         // the English at the full size
+      if (!(allowed > 0) || allowed >= FAR || !(width > allowed)) { narrowed.delete(key); return; }
+      const size = Math.max(Math.round(base * FIT_FLOOR), Math.floor(base * allowed / width));
+      setMax(obj, size);
+      if (getMin(obj) > size) setMin(obj, size);
+      if (narrowed.size > 5000) narrowed.clear();
+      narrowed.set(key, { base: base, set: size });
+      stats.narrowed++;
+    };
     if (getAuto && setAuto && getSize && setMin && setMax) {
-      fitters.tmp = (obj, source) => {
+      fitters.tmp = (obj, source) => { fitTmp(obj, source); limitWidth(obj, source); clearOfCovers(obj, source); };
+      const fitTmp = (obj, source) => {
         // every time, not only the first: a story box is auto-sized after its first (short) line, and
         // its long lines then shrank to the minimum and ran off the screen without ever wrapping
         if (getWrap && setWrap && needsWrap(source)) {
@@ -369,6 +618,114 @@ function bindFitters(tmpText, uText) {
   }
 }
 
+// ---------- the game reads its own Japanese back ----------
+// Some screens find their own rows by the text they show: the Color Change list compares each row's
+// label (TMP_Text.text) with an accessory's Japanese name to pick the row (ColorChangePresenter.SetButton).
+// With the English on screen nothing matched, and every accessory landed on the same row. So the game
+// itself is handed back the Japanese it set: TMP_Text.get_text returns it while the component still
+// shows the translation given for it. What's drawn is unchanged. A component whose text was changed
+// since (by the game) gets its real text. Native code (CModule): the getter must stay cheap.
+const OWN_SLOTS = 16384;          // power of two
+const OWN_C = `
+#include <gum/guminterceptor.h>
+
+typedef struct { gpointer volatile comp; gpointer volatile tr; gpointer volatile src; } Entry;
+extern Entry table[];
+extern volatile gint active;
+extern volatile gint passthrough;
+#define SLOTS ${OWN_SLOTS}
+#define WAYS 8
+
+typedef struct { gpointer self; } State;
+static guint victim;
+
+static guint slot_of (gpointer p) { return (guint) ((((guint64) p) >> 4) & (SLOTS - 1)); }
+
+/* System.String: length (int32) at 0x10, UTF-16 characters at 0x14 */
+static gboolean same_text (gpointer a, gpointer b) {
+  if (a == b) return TRUE;
+  if (a == NULL || b == NULL) return FALSE;
+  gint32 n = *(gint32 *) ((guint8 *) a + 0x10);
+  if (n != *(gint32 *) ((guint8 *) b + 0x10)) return FALSE;
+  guint16 * x = (guint16 *) ((guint8 *) a + 0x14);
+  guint16 * y = (guint16 *) ((guint8 *) b + 0x14);
+  for (gint32 i = 0; i < n; i++) if (x[i] != y[i]) return FALSE;
+  return TRUE;
+}
+
+void onEnter (GumInvocationContext * ic) {
+  State * s = GUM_IC_GET_INVOCATION_DATA (ic, State);
+  s->self = gum_invocation_context_get_nth_argument (ic, 0);
+}
+
+void onLeave (GumInvocationContext * ic) {
+  if (!active || passthrough) return;
+  State * s = GUM_IC_GET_INVOCATION_DATA (ic, State);
+  gpointer ret = gum_invocation_context_get_return_value (ic);
+  if (ret == NULL || s->self == NULL) return;
+  guint h = slot_of (s->self);
+  for (guint i = 0; i < WAYS; i++) {
+    Entry * e = &table[(h + i) & (SLOTS - 1)];
+    if (e->comp == s->self) {
+      gpointer tr = e->tr, src = e->src;
+      if (e->comp == s->self && src != NULL && same_text (ret, tr))
+        gum_invocation_context_replace_return_value (ic, src);
+      return;
+    }
+  }
+}
+
+/* called from the hook's own code (the game's main thread) */
+void sntl_own (gpointer comp, gpointer tr, gpointer src) {
+  guint h = slot_of (comp);
+  Entry * slot = NULL;
+  for (guint i = 0; i < WAYS; i++) {
+    Entry * e = &table[(h + i) & (SLOTS - 1)];
+    if (e->comp == comp) { slot = e; break; }
+    if (slot == NULL && e->comp == NULL) slot = e;
+  }
+  if (slot == NULL) slot = &table[(h + (victim++ % WAYS)) & (SLOTS - 1)];
+  slot->comp = NULL;          /* readers on other threads never see a half-written entry */
+  slot->tr = tr;
+  slot->src = src;
+  slot->comp = comp;
+}
+`;
+const ownership = { own: null, table: null, active: null, passthrough: null, kinds: new Set() };
+
+function bindOwnership(kind) {
+  const k = kinds[kind];
+  if (k === undefined) return;
+  try {
+    if (ownership.own === null) {
+      ownership.table = Memory.alloc(OWN_SLOTS * 3 * Process.pointerSize);
+      ownership.active = Memory.alloc(4);
+      ownership.passthrough = Memory.alloc(4);
+      ownership.active.writeS32(1);
+      ownership.cm = new CModule(OWN_C, { table: ownership.table, active: ownership.active, passthrough: ownership.passthrough });
+      ownership.own = new NativeFunction(ownership.cm.sntl_own, 'void', ['pointer', 'pointer', 'pointer']);
+    }
+    Interceptor.attach(codePtr(k.getMi), ownership.cm);
+    ownership.kinds.add(kind);
+    log('hooked', { label: kind + ' get_text (the game reads back its Japanese)' });
+  } catch (e) {
+    log('hook-missing', { label: kind + ' get_text (the game reads back its Japanese): ' + e });
+  }
+}
+
+// the component now shows `tr` (an English string object) for the game's `source`
+function own(kind, obj, source, tr) {
+  if (ownership.own === null || !ownership.kinds.has(kind)) return;
+  try { ownership.own(obj, tr, strObj(source)); } catch (e) { fail('own', e); }
+}
+
+// the component's real text (the hook's own reads must see what's on screen)
+function currentText(k, obj) {
+  if (ownership.passthrough === null) return readStr(k.get(obj, k.getMi));
+  ownership.passthrough.writeS32(1);
+  try { return readStr(k.get(obj, k.getMi)); } finally { ownership.passthrough.writeS32(0); }
+}
+
 function fit(kind, obj, source) {
   if (!fitEnabled) return;
   const f = fitters[kind];
@@ -395,9 +752,10 @@ function applyReady() {
         const obj = api.gchandle_get_target(w.h);
         if (t === undefined || obj.isNull() || !alive(obj, w.k)) continue;
         const k = kinds[w.k];
-        if (readStr(k.get(obj, k.getMi)) !== source) continue;   // the component moved on
+        if (currentText(k, obj) !== source) continue;   // the component moved on
         if (w.k === 'tmp') remember(obj, source, t);
         k.set(obj, strObj(t), k.setMi);
+        own(w.k, obj, source, strObj(t));
         stats.applied++;
         fit(w.k, obj, source);
       } catch (e) {
@@ -528,6 +886,11 @@ function applyStoryReady() {
 const hookedAddrs = new Set();
 
 function attachOnce(mi, label, callbacks) {
+  // testing only: a copy of this file that starts with `var SNTL_SKIP = ['part of a label', ...];`
+  if (typeof SNTL_SKIP !== 'undefined' && SNTL_SKIP.some((p) => label.indexOf(p) >= 0)) {
+    log('hook-skipped', { label: label });
+    return false;
+  }
   const addr = codePtr(mi);
   const key = addr.toString();
   if (hookedAddrs.has(key)) { log('hooked', { label: label, shared: true }); return true; }
@@ -541,11 +904,17 @@ function hookSetter(kind, label, mi) {
   if (mi === null) { log('hook-missing', { label: label }); return false; }
   return attachOnce(mi, label, {
     onEnter(args) {
+      this.fitLater = null;
       try {
         const s = readStr(args[1]);
         const r = handleText(label, kind, args[0], s);
-        if (r !== null) { args[1] = r; fit(kind, args[0], s); }
+        if (r !== null) { args[1] = r; own(kind, args[0], s, r); this.fitLater = [args[0], s]; }
       } catch (e) { fail(label, e); }
+    },
+    // after the setter: the component holds the English then, so its width can be measured
+    onLeave() {
+      if (this.fitLater === null || this.fitLater === undefined) return;
+      try { fit(kind, this.fitLater[0], this.fitLater[1]); } catch (e) { fail(label, e); }
     },
   });
 }
@@ -557,9 +926,9 @@ function hookEnable(kind, label, mi) {
     onLeave() {
       try {
         const k = kinds[kind];
-        const s = readStr(k.get(this.self, k.getMi));
+        const s = currentText(k, this.self);
         const r = handleText(label, kind, this.self, s);
-        if (r !== null) { k.set(this.self, r, k.setMi); fit(kind, this.self, s); }
+        if (r !== null) { k.set(this.self, r, k.setMi); own(kind, this.self, s, r); fit(kind, this.self, s); }
       } catch (e) { fail(label, e); }
     },
   });
@@ -600,6 +969,9 @@ function installHooks() {
   hookSetter('tmp', 'TMP_Text.SetText(string)', findMethod(tmpText, 'SetText', ['System.String']));
   hookEnable('tmp', 'TextMeshProUGUI.OnEnable', findMethod(findClass(tmp, 'TMPro', 'TextMeshProUGUI'), 'OnEnable', []));
   hookEnable('tmp', 'TextMeshPro.OnEnable', findMethod(findClass(tmp, 'TMPro', 'TextMeshPro'), 'OnEnable', []));
+  // TextMeshPro only: uGUI's Text.get_text is a one-line getter whose code IL2CPP may share with other
+  // getters of the same shape, so hooking it would slow down unrelated code
+  bindOwnership('tmp');
   // Typed-out story lines: the game's own typewriter (TypingText / UpdateMaxVisibleCharacters) writes the
   // visible-character count straight into the field, one step per Japanese character, without the
   // property setter. So the count is scaled where TextMeshPro builds the text's geometry, only for that
@@ -709,8 +1081,7 @@ function onMessage(msg) {
       const w = msg.width | 0, h = msg.height | 0;
       if (w >= 320 && h >= 180 && w <= 16384 && h <= 16384) pendingResolution = [w, h];
     } else if (msg.type === 'disable') {
-      enabled = false;
-      log('disabled', { reason: 'requested by launcher' });
+      disable('requested by launcher');
     }
   } catch (e) { fail('message', e); }
   recv(onMessage);
@@ -736,8 +1107,69 @@ function onGameAssembly(mod) {
   }
 }
 
-const already = Process.findModuleByName('GameAssembly.dll');
-if (already !== null) {
+// Android: the dictionary file named in the gadget's config (no host sends one)
+function readTextFile(path) {
+  if (typeof File !== 'undefined' && typeof File.readAllText === 'function') return File.readAllText(path);
+  const libc = (n, r, a) => new NativeFunction(Module.getExportByName(null, n), r, a);
+  const fopen = libc('fopen', 'pointer', ['pointer', 'pointer']), fclose = libc('fclose', 'int', ['pointer']);
+  const fread = libc('fread', 'size_t', ['pointer', 'size_t', 'size_t', 'pointer']);
+  const f = fopen(Memory.allocUtf8String(path), Memory.allocUtf8String('rb'));
+  if (f.isNull()) throw new Error('cannot open ' + path);
+  const chunks = [], buf = Memory.alloc(65536);
+  try {
+    for (;;) {
+      const n = Number(fread(buf, 1, 65536, f));
+      if (n <= 0) break;
+      chunks.push(buf.readByteArray(n));
+    }
+  } finally { fclose(f); }
+  let total = 0;
+  for (const c of chunks) total += c.byteLength;
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { all.set(new Uint8Array(c), at); at += c.byteLength; }
+  return Memory.alloc(total + 1).writeByteArray(all.buffer).readUtf8String(total);
+}
+
+if (!HOSTED) {
+  rpc.exports.init = function (stage, parameters) {
+    const path = parameters && parameters.dict;
+    if (!path) return;
+    try {
+      logFile = new File(path.substring(0, path.lastIndexOf('/')) + '/hook.log', 'w');
+      for (const l of logEarly) logFile.write(l + '\n');
+      logFile.flush();
+    } catch (e) { logFile = null; }
+    logEarly = [];
+    try {
+      const entries = JSON.parse(readTextFile(path));
+      for (const [s, t] of entries) addEntry(s, t);
+      log('dictionary', { entries: dict.size, path: path });
+    } catch (e) {
+      log('error', { where: 'dictionary', message: String(e), path: path });   // the game shows Japanese
+    }
+  };
+}
+
+const already = Process.findModuleByName(GAME_MODULE);
+if (already !== null && !WINDOWS) {
+  // Android: the launcher loads this before the engine starts IL2CPP, so il2cpp_init's return installs
+  // the hooks, on the thread that started IL2CPP. No polling from this script's own thread: it ran
+  // into IL2CPP while it was still starting (corlib is set early in il2cpp_init) and the game froze
+  // with its threads paused for a garbage collection.
+  onGameAssembly(already);
+  // Loaded into a game that's already running (rooted device, attached after it started): IL2CPP is
+  // up, so this thread registers with it while the hooks go in, then leaves again. Left registered,
+  // the garbage collector waited for it at its next collection (this thread can't answer its pause
+  // signal) and the game froze on the title screen. The hooks themselves run on the game's threads.
+  if (!fn('il2cpp_get_corlib', 'pointer', [])().isNull()) {
+    try {
+      const thread = fn('il2cpp_thread_attach', 'pointer', ['pointer'])(api.domain_get());
+      try { installOnce('running'); }
+      finally { fn('il2cpp_thread_detach', 'void', ['pointer'])(thread); }
+    } catch (e) { log('error', { where: 'attach', message: String(e) }); }
+  }
+} else if (already !== null) {
   // Attached after GameAssembly loaded. If il2cpp_init hasn't run yet the hook below catches it;
   // otherwise poll il2cpp_get_corlib, a side-effect-free getter that stays NULL until init
   // (il2cpp_domain_get must not be polled: it creates the domain if it doesn't exist yet).
@@ -749,7 +1181,7 @@ if (already !== null) {
       if (!corlib().isNull() && findImage('Unity.TextMeshPro.dll') !== null) { clearInterval(poll); installOnce('late'); }
     } catch (e) { /* still initialising */ }
   }, 100);
-} else {
+} else if (WINDOWS) {
   Interceptor.attach(Module.getExportByName('kernelbase.dll', 'LoadLibraryExW'), {
     onEnter(args) { this.path = args[0].isNull() ? '' : args[0].readUtf16String(); },
     onLeave() {
@@ -759,5 +1191,22 @@ if (already !== null) {
       }
     },
   });
+} else {
+  // Android, loaded before the game's libil2cpp.so: in the game's own process (rooted device) Unity
+  // loads it with plain dlopen, the system's library loader with android_dlopen_ext
+  for (const name of ['android_dlopen_ext', 'dlopen']) {
+    const p = Module.findExportByName(null, name);
+    if (p === null) continue;
+    Interceptor.attach(p, {
+      onEnter(args) { this.path = args[0].isNull() ? '' : args[0].readUtf8String(); },
+      onLeave() {
+        if (ga === null && this.path && this.path.endsWith('libil2cpp.so')) {
+          const m = Process.findModuleByName(GAME_MODULE);
+          log('il2cpp-loaded', { via: name, found: m !== null });
+          if (m !== null) onGameAssembly(m);
+        }
+      },
+    });
+  }
 }
 log('agent-loaded', { frida: Frida.version });

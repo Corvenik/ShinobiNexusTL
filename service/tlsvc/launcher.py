@@ -114,6 +114,8 @@ class Controller:
         self.thread = None
         self.test_force_live = set()   # test only: withheld from dictionary and memory
         self.test_launch_cmd = None    # test only: replaces the DMM launch (simulates "someone else starts the game")
+        self.live_hook = None          # while a session runs: the hook (workshop changes go to the game at once)
+        self.live_provider = None      # while a session runs with the local model: shared with the workshop
         LOGS.mkdir(parents=True, exist_ok=True)
         self._logf = open(LOGS / "launcher.log", "a", encoding="utf-8")
 
@@ -143,6 +145,18 @@ class Controller:
 
     def stop(self):
         self.cancel.set()
+
+    def send_translation(self, source, translation):
+        """A change made in the workshop while the game runs: the game uses it the next time it
+        shows that text. False when no game session is running."""
+        hook = self.live_hook
+        if hook is None or not translation:
+            return False
+        try:
+            hook.post({"type": "tr", "source": source, "translation": translation})
+            return True
+        except Exception:
+            return False
 
     def _progress(self, what, done, total):
         self.emit("progress", (what, done, total))
@@ -184,6 +198,10 @@ class Controller:
                 live = LiveTranslator(prov, reply, self.emit, skip_memory=self.test_force_live, lang=lang,
                                       gave_up=owned.discard)
                 live.start()
+                if prov is not None and engine.kind == "local":
+                    self.live_provider = prov
+                    threading.Thread(target=self._glossary_refresh, args=(live, lang), name="glossary-refresh",
+                                     daemon=True).start()
 
                 def on_message(p):
                     kind = p.get("kind")
@@ -220,6 +238,7 @@ class Controller:
             pid = self._launch(mode, gdir, hook, pairs)
             if pid is None:
                 return
+            self.live_hook = hook
             if hook and self._web_port:
                 web = WebTranslator(self._web_port, lang, prov, live, self.emit, owned)
                 web.start()
@@ -271,6 +290,7 @@ class Controller:
             self.emit("error", f"{e}")
             self._logf.write(traceback.format_exc() + "\n")
         finally:
+            self.live_hook = self.live_provider = None
             if resizer:
                 resizer.stop()
             if agent:
@@ -300,6 +320,23 @@ class Controller:
                 self.emit("log", f"export failed: {e}")
             self.emit("status", "Idle")
             self.emit("finished", {"game_closed": closed})
+
+    def _glossary_refresh(self, live, lang):
+        """Queue the machine translations that disagree with the glossary as it is now (a glossary
+        update, the player's own edits): redone in the background, local model only (refresh.py)."""
+        from . import refresh
+        try:
+            tm, gl = TM(TM_PATH, lang), Glossary(GLOSSARY)
+            try:
+                items = refresh.disagreeing(tm, gl, skip=set(packs.merged(lang)))
+            finally:
+                tm.close()
+            if items:
+                self.emit("log", f"Glossary: {len(items)} earlier translations don't use its terms yet; "
+                                 "redoing them in the background")
+                live.refresh(items)
+        except Exception as e:   # never in the way of playing
+            self.emit("log", f"glossary refresh skipped: {type(e).__name__}: {e}")
 
     def _web_env(self):
         return {webview.ENV: webview.browser_args(self._web_port)} if self._web_port else None
