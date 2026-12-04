@@ -20,7 +20,8 @@ Both use the same ready-made translations (English and Brazilian Portuguese) and
 1. **Set up DMM.** Follow the steps in
    [this guide](https://gist.github.com/tilda/d52a8c7fa3f161de6cc45bbd2a1cbeec), then install
    Shinobi NEXUS from DMM Game Player.
-   > To use **Fast launch**, also add `ShinobiNexusTranslator` to *Tunneled applications*.
+   > To use **Fast launch**, also add `ShinobiNexusTranslator` and the game's `ShinoviNexus.exe` to
+   > *Tunneled applications*.
 2. **Install.** Download `ShinobiNexusTranslator-Setup-<version>.exe` from
    [Releases](https://github.com/Newangel105/ShinobiNexusTL/releases/latest) and run it.
    - You choose the install folder and whether to add a desktop shortcut.

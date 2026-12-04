@@ -24,7 +24,8 @@ Os apps são em inglês: os nomes de botões e opções aparecem aqui como estã
 1. **Prepare a DMM.** Siga os passos
    [deste guia](https://gist.github.com/tilda/d52a8c7fa3f161de6cc45bbd2a1cbeec) e depois instale o
    Shinobi NEXUS pelo DMM Game Player.
-   > Para usar o **Fast launch**, adicione também `ShinobiNexusTranslator` em *Tunneled applications*.
+   > Para usar o **Fast launch**, adicione também `ShinobiNexusTranslator` e o `ShinoviNexus.exe` do
+   > jogo em *Tunneled applications*.
 2. **Instale o app.** Baixe `ShinobiNexusTranslator-Setup-<versão>.exe` em
    [Releases](https://github.com/Newangel105/ShinobiNexusTL/releases/latest) e execute.
    - Você escolhe a pasta de instalação e se quer um atalho na área de trabalho.
