@@ -2,14 +2,24 @@
 
 [English](README.md) · **Português (Brasil)**
 
-Jogue Shinobi NEXUS (DMM, PC) com os textos em japonês traduzidos dentro da própria interface do jogo.
+Jogue Shinobi NEXUS com os textos em japonês traduzidos, no PC e no Android:
+
+- **PC (versão da DMM):** um app para Windows que traduz dentro da própria interface do jogo
+  enquanto você joga, com uma tradução pronta, um modelo de IA local ou um serviço na nuvem. Veja
+  [Instalação no PC](#instalação-no-pc-dmm).
+- **Android (versão do Google Play):** um app que traduz o jogo no seu celular, sem root: a
+  história, os menus, as missões, os itens, as habilidades e os nomes. Veja
+  [App para Android](#app-para-android-google-play).
+
+Os dois usam as mesmas traduções prontas (inglês e português do Brasil) e os mesmos
+[arquivos de tradução](#arquivos-de-tradução).
 
 > Ferramenta não oficial feita por fãs, sem ligação com o jogo, sua publicadora ou a DMM. Veja
 > [Segurança](#segurança).
 
-O app é em inglês: os nomes de botões e opções aparecem aqui como estão nele.
+Os apps são em inglês: os nomes de botões e opções aparecem aqui como estão neles.
 
-## Instalação
+## Instalação no PC (DMM)
 
 1. **Prepare a DMM.** Siga os passos
    [deste guia](https://gist.github.com/tilda/d52a8c7fa3f161de6cc45bbd2a1cbeec) e depois instale o
@@ -36,7 +46,48 @@ O app é em inglês: os nomes de botões e opções aparecem aqui como estão ne
 6. **Clique em ▶ Play.** O app fica na bandeja do sistema e fecha junto com o jogo. Para sair a
    qualquer momento, clique com o botão direito no ícone da bandeja e escolha **Quit**.
 
-## Mecanismos de tradução
+## App para Android (Google Play)
+
+Para a versão do Google Play do Shinobi NEXUS, no Android 12L ou mais novo. O app traduz os textos
+nos arquivos do jogo no seu celular: a história, as escolhas, as falas da tela inicial, os menus e
+avisos, e os dados do jogo (missões, itens, habilidades e habilidades de líder, nomes de personagens
+e cartas, inimigos, fases, trajes). Não precisa de root: ele funciona pelo
+[Shizuku](https://shizuku.rikka.app/), que deixa um app fazer o que uma conexão de depuração com o
+PC faria.
+
+1. **Instale o Shizuku** ([GitHub](https://github.com/RikkaApps/Shizuku/releases) ou Google Play) e
+   inicie-o pela **Depuração sem fio**, como o Shizuku explica. Depois que o celular reiniciar, é
+   preciso iniciá-lo de novo.
+2. **Instale o app.** Baixe `ShinobiNexusTranslator-Android-<versão>.apk` da release *Android app*
+   mais nova na página [Releases](https://github.com/Newangel105/ShinobiNexusTL/releases) e abra o
+   arquivo (permita instalar apps pelo navegador ou pelo app de arquivos quando ele pedir). As
+   versões novas aparecem no próprio app (**Update the app**).
+3. **Baixe os dados do jogo.** No jogo: tela de título › メニュー › 一括ダウンロード (baixar tudo).
+4. **Traduza.** Abra o **Shinobi NEXUS Translator**, permita o acesso no Shizuku, escolha o idioma e
+   toque em **Translate the game**. O jogo precisa estar fechado enquanto os arquivos mudam: o app
+   pergunta e fecha o jogo.
+5. **Toque em Play.**
+
+- **Restore Japanese** devolve os arquivos originais do jogo. Se faltar algum, o jogo baixa de novo
+  (um download pequeno na tela de título).
+- **Quando a Play Store atualizar o jogo,** abra o tradutor antes de jogar: ele ajusta a tradução à
+  nova versão (com o Shizuku rodando ele faz isso sozinho em segundo plano; senão, avisa você). Depois
+  de uma atualização com história ou eventos novos, toque em **Translate the game** de novo: os
+  arquivos novos ficam em japonês até lá.
+- **Texto em imagens:** ligue em **Text in pictures** (o leitor de texto é baixado uma vez, 46 MB) e
+  permita o compartilhamento de tela quando o Android pedir. Botões e frases desenhados como imagem
+  ganham a tradução por cima. A tela é lida só no celular.
+- **As suas correções:** **Import file** recebe um arquivo de tradução (seu, de um amigo ou feito na
+  [oficina](#oficina-de-tradução) do app do PC); as linhas dele valem mais que as baixadas.
+  **Export text** salva as linhas ainda em japonês, ou todos os textos do jogo com as traduções, para
+  traduzir ou corrigir e importar o resultado.
+- **Ainda em japonês:** texto desenhado em imagens (a não ser com Text in pictures ligado), as
+  páginas de notícias, os títulos dos presentes na caixa de presentes (vêm do servidor do jogo) e as
+  linhas que faltam na tradução pronta.
+- **Versões de teste** são assinadas com uma chave de desenvolvimento: uma versão futura com a chave
+  definitiva pode exigir desinstalar e instalar de novo uma vez.
+
+## Mecanismos de tradução (PC)
 
 | Mecanismo | Custo | Observações |
 |---|---|---|
@@ -50,7 +101,7 @@ O app é em inglês: os nomes de botões e opções aparecem aqui como estão ne
   Cada sessão para de enviar ao chegar a 1.000 requisições (dá para mudar isso).
 - **Claude:** o Opus 5.5 e o Sonnet 5.5 usam o fallback do lado do servidor da Anthropic (beta).
 
-## Bom saber
+## Bom saber (PC)
 
 - **Dados:** as configurações, o dicionário, os modelos e as traduções baixadas ficam em
   `%LOCALAPPDATA%\ShinobiNexusTL`. Ao desinstalar, o app pergunta se você quer apagá-los.
@@ -88,10 +139,13 @@ sob títulos como `// == História principal · Prólogo, Episódio 1: Assalto =
 histórias de personagem, falas da tela inicial, nomes, menus, textos da interface, dados do jogo); os
 títulos também são comentários.
 
-- **Prontos:** o app baixa esses arquivos da release
+- **Prontos:** os dois apps baixam esses arquivos da release
   [Ready-made translations](https://github.com/Newangel105/ShinobiNexusTL/releases/tag/translations)
-  (**Language → Download**), confere cada um com um SHA-256 publicado e guarda na pasta de dados.
-- **Seus próprios arquivos:** a pasta `translations` dentro da pasta de instalação (**Open
+  e conferem cada um com um SHA-256 publicado. No PC: **Language → Download**, guardados na pasta de
+  dados. No Android: para o idioma escolhido, quando você traduz o jogo, com **Update translation**
+  quando sai uma versão mais nova.
+- **No Android:** **Import file** adiciona um arquivo seu; as linhas dele valem mais que as prontas.
+- **Seus próprios arquivos (PC):** a pasta `translations` dentro da pasta de instalação (**Open
   translations folder** no app). Todo arquivo ali é usado para o idioma dele.
 - **O que vale mais:** as linhas que você escreveu ou conferiu na oficina, depois seus próprios
   arquivos, depois os termos exatos do glossário (nomes, rótulos de atributos), depois a tradução
@@ -131,16 +185,21 @@ personagem na tela inicial, um menu ou um tipo de dado do jogo.
 
 ## Segurança
 
-- **Nenhum arquivo do jogo é alterado.** O tradutor roda dentro do jogo, na memória, só enquanto você
-  joga.
-- **Páginas de notícias:** para traduzi-las, o app liga a porta de depuração do navegador embutido do
+- **PC: nenhum arquivo do jogo é alterado.** O tradutor roda dentro do jogo, na memória, só enquanto
+  você joga.
+- **Android: os arquivos do jogo no seu celular são alterados.** O app reescreve os textos nos
+  arquivos baixados e nos dados do jogo (pelo Shizuku, sem root) e guarda o necessário para desfazer
+  isso: **Restore Japanese** devolve os originais. O app não contém nenhum arquivo do jogo; ele lê o
+  que precisa do jogo instalado no seu celular.
+- **Páginas de notícias (PC):** para traduzi-las, o app liga a porta de depuração do navegador embutido do
   jogo enquanto ele está aberto (só em `127.0.0.1`, então apenas programas no seu PC conseguem
   acessá-la).
-- **Texto em imagens:** a imagem da janela do jogo é lida no seu PC e não é enviada para lugar
+- **Texto em imagens:** a imagem do jogo é lida no seu PC ou celular e não é enviada para lugar
   nenhum. Só o texto em japonês encontrado nela vai para o seu mecanismo, como qualquer outro texto.
 - **Ele não se esconde** de nenhuma proteção.
 - **Termos de serviço:** os termos do jogo (art. 13) proíbem ferramentas de terceiros, modificação do
-  cliente e uso fora do Japão. O risco para a sua conta é você quem avalia.
+  cliente e uso fora do Japão. Isso vale para os dois apps. O risco para a sua conta é você quem
+  avalia.
 
 ## Solução de problemas
 
@@ -149,7 +208,9 @@ personagem na tela inicial, um menu ou um tipo de dado do jogo.
 | "could not attach to the game" | Execute o app como administrador |
 | "self-test failed" (modelo local) | Tente outro modelo ou atualize o driver da placa de vídeo |
 | A tradução de uma imagem cobre algo que não deveria | Ícone da bandeja → **Show translations of pictures**, ou desligue **Text in pictures** |
-| Qualquer outra coisa | Veja `data\logs\launcher.log` na pasta de dados |
+| Qualquer outra coisa (PC) | Veja `data\logs\launcher.log` na pasta de dados |
+| Android: o app pede o Shizuku | Inicie o Shizuku de novo (é preciso depois de cada reinício do celular) |
+| Android: tela preta ou menus em japonês depois que o jogo atualizou | Abra o tradutor com o Shizuku rodando: ele ajusta a tradução. **Restore Japanese** também resolve |
 
 ## A partir do código-fonte
 
@@ -166,5 +227,9 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1     # gerar o instalado
 - [MeikiOCR](https://github.com/rtr46/meikiocr) (Apache-2.0): leitura de japonês em imagens.
 - [DMMGamePlayerFastLauncher](https://github.com/fa0311/DMMGamePlayerFastLauncher) (MIT): a abertura
   silenciosa pela DMM.
+- [Shizuku](https://github.com/RikkaApps/Shizuku) (Apache-2.0): o jeito de o app para Android mudar
+  os arquivos do jogo sem root.
+- [UnityPy](https://github.com/K0lb3/UnityPy) (MIT): o app para Android lê e escreve os arquivos do
+  jogo com uma adaptação dele.
 
 Veja `THIRD_PARTY_NOTICES.md`.

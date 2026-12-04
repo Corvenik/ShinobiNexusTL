@@ -2,11 +2,20 @@
 
 **English** · [Português (Brasil)](README.pt-BR.md)
 
-Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's own interface.
+Plays Shinobi NEXUS with its Japanese text translated, on PC and on Android:
+
+- **PC (DMM version):** a Windows app that translates inside the game's own interface while you
+  play, with a ready-made translation, a local AI model or a cloud provider. See
+  [PC setup](#pc-setup-dmm).
+- **Android (Google Play version):** an app that translates the game on your phone, without root:
+  the story, menus, missions, items, skills and names. See [Android app](#android-app-google-play).
+
+Both use the same ready-made translations (English and Brazilian Portuguese) and the same
+[translation files](#translation-files).
 
 > Unofficial fan tool, not affiliated with the game, its publisher or DMM. See [Safety](#safety).
 
-## Setup
+## PC setup (DMM)
 
 1. **Set up DMM.** Follow the steps in
    [this guide](https://gist.github.com/tilda/d52a8c7fa3f161de6cc45bbd2a1cbeec), then install
@@ -32,7 +41,48 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 6. **Click ▶ Play.** The app waits in the system tray and closes when the game closes. To quit it at
    any time, right-click its tray icon and choose **Quit**.
 
-## Engines
+## Android app (Google Play)
+
+For the Google Play version of Shinobi NEXUS, on Android 12L or newer. The app translates the text in
+the game's files on your phone: the story, choices, home-screen lines, menus and pop-ups, and the
+game data (missions, items, skills and leader skills, character and card names, enemies, quests,
+costumes). It needs no root: it works through [Shizuku](https://shizuku.rikka.app/), which lets an
+app do what a debugging connection to your PC could.
+
+1. **Install Shizuku** ([GitHub](https://github.com/RikkaApps/Shizuku/releases) or Google Play) and
+   start it with **Wireless debugging**, as Shizuku explains. After the phone restarts, start it
+   again.
+2. **Install the app.** Download `ShinobiNexusTranslator-Android-<version>.apk` from the newest
+   *Android app* release on the [Releases](https://github.com/Newangel105/ShinobiNexusTL/releases)
+   page and open it (allow installing apps from your browser or files app when asked). Newer
+   versions are offered in the app (**Update the app**).
+3. **Download the game's data.** In the game: title screen › メニュー › 一括ダウンロード (Bulk
+   Download).
+4. **Translate.** Open **Shinobi NEXUS Translator**, allow it in Shizuku, choose the language and tap
+   **Translate the game**. The game has to be closed while its files change: the app asks and closes
+   it.
+5. **Tap Play.**
+
+- **Restore Japanese** puts the game's original files back. If one is missing, the game downloads it
+  again (a small download at the title screen).
+- **When the Play Store updates the game,** open the translator before playing: it adjusts the
+  translation to the new version (while Shizuku runs it also does this in the background, otherwise
+  it notifies you). After an update with new story or events, tap **Translate the game** again: new
+  files stay Japanese until then.
+- **Text in pictures:** turn it on (the text reader downloads once, 46 MB) and allow screen sharing
+  when Android asks. Buttons and sentences drawn as pictures get their translation shown over them.
+  The screen is read on the phone only.
+- **Your own corrections:** **Import file** takes a translation file (yours, a friend's, or one made
+  in the PC app's [workshop](#translation-workshop)); its lines win over the downloaded ones.
+  **Export text** saves the lines still in Japanese, or all the game's text with its translations,
+  to translate or correct them and import the result.
+- **Still in Japanese:** text drawn in pictures (unless Text in pictures is on), news pages, the
+  titles of presents in the present box (they come from the game's server) and lines missing from
+  the ready-made translation.
+- **Test builds** are signed with a development key: a later build with the final key may need one
+  uninstall and reinstall.
+
+## Engines (PC)
 
 | Engine | Cost | Notes |
 |---|---|---|
@@ -46,7 +96,7 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
   Sessions stop sending at 1,000 requests (you can change this).
 - **Claude:** Opus 5.5 and Sonnet 5.5 use Anthropic's server-side fallback (beta).
 
-## Good to know
+## Good to know (PC)
 
 - **Data:** settings, dictionary, models and downloaded translations are in
   `%LOCALAPPDATA%\ShinobiNexusTL`. Uninstalling asks whether to delete them.
@@ -81,11 +131,13 @@ reading order, grouped under headings like `// == Main story · Prologue, Episod
 episodes, character stories, home-screen lines, names, menus, labels, game data); the headings are
 comments too.
 
-- **Ready-made:** the app downloads these from the
+- **Ready-made:** both apps download these from the
   [Ready-made translations](https://github.com/Newangel105/ShinobiNexusTL/releases/tag/translations)
-  release (**Language → Download**), checks them against a published SHA-256 and keeps them in the
-  data folder.
-- **Your own files:** the `translations` folder in the install folder (**Open translations folder**
+  release and check them against a published SHA-256. On PC: **Language → Download**, kept in the
+  data folder. On Android: for the language you choose, when you translate the game, with **Update
+  translation** when a newer version is published.
+- **On Android:** **Import file** adds a file of your own; its lines win over the ready-made ones.
+- **Your own files (PC):** the `translations` folder in the install folder (**Open translations folder**
   in the app). Every file there is used for its language.
 - **What wins:** lines you wrote or checked in the workshop, then your own files, then the glossary's
   exact terms (names, stat labels), then the ready-made translation, then the app's own translations.
@@ -120,15 +172,20 @@ it comes from. Lines are in reading order (**Reading order**, or **Problems firs
 
 ## Safety
 
-- **No game files are changed.** The translator runs inside the game, in memory, only while you
+- **PC: no game files are changed.** The translator runs inside the game, in memory, only while you
   play.
-- **News pages:** to translate them, the app switches on the debugging port of the game's embedded
+- **Android: the game's files on your phone are changed.** The app rewrites the text in the game's
+  downloaded files and game data (through Shizuku, no root) and keeps what it needs to undo that:
+  **Restore Japanese** puts the originals back. The app contains none of the game's files; it reads
+  what it needs from the game installed on your phone.
+- **News pages (PC):** to translate them, the app switches on the debugging port of the game's embedded
   browser while the game runs (on `127.0.0.1` only, so only programs on your PC can reach it).
-- **Text in pictures:** the game window's picture is read on your PC and never sent anywhere. Only
+- **Text in pictures:** the game's picture is read on your PC or phone and never sent anywhere. Only
   the Japanese text found in it goes to your engine, like any other text.
 - **It doesn't hide itself** from any protection.
 - **Terms of service:** the game's terms (Art. 13) prohibit third-party tools, client
-  modification, and use outside Japan. The risk to your account is yours to weigh.
+  modification, and use outside Japan. This applies to both apps. The risk to your account is yours
+  to weigh.
 
 ## Troubleshooting
 
@@ -137,7 +194,9 @@ it comes from. Lines are in reading order (**Reading order**, or **Problems firs
 | "could not attach to the game" | Run the app as administrator |
 | "self-test failed" (local model) | Try another model or update your GPU driver |
 | A translation of a picture covers something it shouldn't | Tray icon → **Show translations of pictures**, or switch off **Text in pictures** |
-| Anything else | Check `data\logs\launcher.log` in the data folder |
+| Anything else (PC) | Check `data\logs\launcher.log` in the data folder |
+| Android: the app asks for Shizuku | Start Shizuku again (needed after every phone restart) |
+| Android: black screen or Japanese menus after the game updated | Open the translator with Shizuku running: it adjusts the translation. **Restore Japanese** also fixes it |
 
 ## From source
 
@@ -154,5 +213,9 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1     # build the install
 - [MeikiOCR](https://github.com/rtr46/meikiocr) (Apache-2.0): reading Japanese in pictures.
 - [DMMGamePlayerFastLauncher](https://github.com/fa0311/DMMGamePlayerFastLauncher) (MIT): the
   silent DMM launch.
+- [Shizuku](https://github.com/RikkaApps/Shizuku) (Apache-2.0): how the Android app changes the
+  game's files without root.
+- [UnityPy](https://github.com/K0lb3/UnityPy) (MIT): the Android app reads and writes the game's
+  files with a port of it.
 
 See `THIRD_PARTY_NOTICES.md`.
