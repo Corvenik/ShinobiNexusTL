@@ -43,13 +43,16 @@ let ga = null, api = null, cachedPtrOffset = -1;
 const kinds = {};                // kind -> {get: NativeFunction, getMi, set: NativeFunction, setMi, unityObject}
 
 let statsShown = 0;
+let missesShown = 0;
+const MISSES_SHOWN = 300;
 let logFile = null;                // Android: files/sntl/hook.log, opened once the config names the folder
 let logEarly = [];
 function log(kind, data) {
   const msg = Object.assign({ kind: kind }, data || {});
   if (HOSTED) { send(msg); return; }
-  // device log: no misses (too many), stats every ~30 s
-  if (kind === 'miss' || (kind === 'stats' && statsShown++ % 15 !== 0)) return;
+  // device log: the first misses (each once: they show what the pack lacks), stats every ~30 s
+  if (kind === 'miss' && missesShown++ >= MISSES_SHOWN) return;
+  if (kind === 'stats' && statsShown++ % 15 !== 0) return;
   const line = '[sntl] ' + JSON.stringify(msg);
   console.log(line);
   if (logFile === null) { if (logEarly.length < 200) logEarly.push(line); return; }
@@ -185,12 +188,18 @@ function templatize(s) {
   return nums.length ? { t: out, nums: nums } : null;
 }
 
+function halfwidth(s) { return s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)); }
+
 function fill(tr, nums) {
   return tr.replace(/\{(\d+)\}/g, (m, i) => {
     i = parseInt(i, 10);
-    return i < nums.length ? nums[i].replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)) : m;
+    return i < nums.length ? halfwidth(nums[i]) : m;
   });
 }
+
+// An item and its count, put together by the game ('シノネクパスPt × 20' in reward lists): the
+// dictionary has the item's name.
+const COUNTED = /^([^<>\n]+?)(\s*×\s*[0-9０-９][0-9０-９,]*)$/;
 
 // Named placeholders: story lines like '{player}さん、お疲れ様でした。' are shown with the player's name
 // filled in. The name is translated too when the dictionary knows it.
@@ -247,6 +256,8 @@ function lookup(s) {
   const tp = templatize(n);
   if (tp !== null && (t = dict.get(tp.t)) !== undefined) return fill(t, tp.nums);
   if (named.length && (t = lookupNamed(n)) !== undefined) return t;
+  const c = COUNTED.exec(trimmed);
+  if (c !== null && JP.test(c[1]) && (t = lookup(c[1])) !== undefined) return t + halfwidth(c[2]);
   return undefined;
 }
 
