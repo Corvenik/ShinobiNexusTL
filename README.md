@@ -76,7 +76,10 @@ Plays Shinobi NEXUS (DMM PC) with its Japanese text translated inside the game's
 
 A translation file is plain text, one line per text: `Japanese=translation`. Escapes: `\n` is a line
 break, `\=` an equals sign. Lines starting with `//` are comments; `// language: fr` sets the language
-(otherwise it's taken from the file name, e.g. `story-fr.txt`, or English).
+(otherwise it's taken from the file name, e.g. `story-fr.txt`, or English). The ready-made files are in
+reading order, grouped under headings like `// == Main story · Prologue, Episode 1: Assault ==` (story
+episodes, character stories, home-screen lines, names, menus, labels, game data); the headings are
+comments too.
 
 - **Ready-made:** the app downloads these from the
   [Ready-made translations](https://github.com/Newangel105/ShinobiNexusTL/releases/tag/translations)
@@ -96,7 +99,8 @@ break, `\=` an equals sign. Lines starting with `//` are comments; `// language:
 
 **Language → Translation workshop…** shows every known text of the game in one table: the Japanese,
 the translation the game shows, whether it's missing, the model's or checked by a person, and where
-it comes from.
+it comes from. Lines are in reading order (**Reading order**, or **Problems first**), and the
+**section** list picks one story episode, character's home lines, menu or kind of game data.
 
 - **Correct a line:** double-click its translation, or select it and edit below. Your line is
   *checked*: the model never replaces it, and it wins over every file. The app refuses an edit that

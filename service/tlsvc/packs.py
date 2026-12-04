@@ -7,12 +7,16 @@ from two places, applied in this order (a later file wins where both have a line
   // language: en
   // title: Full English translation
   // author: someone
+  // == Menus · Common ==
   閉じる=Close
+  // == Home screen lines · Benihime ==
   先生、おかえりなさい。=Welcome back, Sensei.
 
 Escapes: `\\n` line break, `\\=` an equals sign, `\\\\` a backslash. Lines starting with `//` are
-comments. The language comes from the `// language:` line, otherwise from the file name
-(`en.txt`, `my-translation-en.txt`, `story.pt-BR.txt`); without either, the file is English.
+comments; `// == … ==` lines are section headings (where in the game the lines below are: a story
+episode, a menu…), which the workshop shows. The language comes from the `// language:` line,
+otherwise from the file name (`en.txt`, `my-translation-en.txt`, `story.pt-BR.txt`); without
+either, the file is English.
 """
 import re
 from dataclasses import dataclass, field
@@ -24,6 +28,7 @@ from .languages import BY_CODE
 from .paths import READY, TRANSLATIONS
 
 _HEADER = re.compile(r"^//\s*([A-Za-z][\w -]{0,30}?)\s*:\s*(.*?)\s*$")
+_SECTION = re.compile(r"^//\s*==\s*(.*?)\s*==\s*$")
 
 
 @dataclass
@@ -35,6 +40,7 @@ class Pack:
     entries: dict = field(default_factory=dict)
     bad_lines: int = 0
     ready_made: bool = False
+    sections: dict = field(default_factory=dict)    # japanese -> the heading its line is under ("": none)
 
 
 def _language_from_name(stem: str):
@@ -49,12 +55,16 @@ def _language_from_name(stem: str):
 def read(path) -> Pack:
     path = Path(path)
     text = path.read_text(encoding="utf-8-sig", errors="replace")
-    header, entries, bad = {}, {}, 0
+    header, entries, bad, sections, heading = {}, {}, 0, {}, ""
     for raw in text.splitlines():
         line = raw.strip("﻿")
         if not line.strip():
             continue
         if line.lstrip().startswith("//"):
+            m = _SECTION.match(line.strip())
+            if m:
+                heading = m.group(1)
+                continue
             m = _HEADER.match(line.strip())
             if m and not entries:
                 header.setdefault(m.group(1).strip().lower(), m.group(2))
@@ -65,12 +75,13 @@ def read(path) -> Pack:
             kv = None
         if kv and kv[0] and kv[1]:
             entries[kv[0]] = kv[1]
+            sections.setdefault(kv[0], heading)
         else:
             bad += 1
     lang = header.get("language", "").strip()
     match = next((c for c in BY_CODE if c.lower() == lang.lower()), None)
     language = match or _language_from_name(path.stem) or "en"
-    return Pack(path, language, header.get("title", ""), header.get("author", ""), entries, bad)
+    return Pack(path, language, header.get("title", ""), header.get("author", ""), entries, bad, sections=sections)
 
 
 def folder() -> Path:
@@ -108,8 +119,11 @@ def merged(lang, ready_made=None) -> dict:
     return table
 
 
-def write(path, language, pairs, title="", author="", note=""):
-    """Write a translation file (sorted, one line per text). pairs: iterable of (ja, translation)."""
+def write(path, language, pairs, title="", author="", note="", sections=None, rest="Other lines"):
+    """Write a translation file, one line per text. pairs: iterable of (ja, translation).
+    sections: [(heading, [ja, …]), …] in the order to write them, each under a `// == heading ==`
+    line (texts without a translation are skipped, a text only under its first heading); the texts
+    no section names follow under `rest`. Without sections: sorted, no headings."""
     path = Path(path)
     lines = ["// Shinobi NEXUS Translator translation file",
              f"// language: {language}"]
@@ -121,10 +135,23 @@ def write(path, language, pairs, title="", author="", note=""):
     if note:
         lines += [f"// {n}" for n in note.splitlines()]
     lines.append("// One text per line: Japanese=translation. Escapes: \\n line break, \\= equals sign, \\\\ backslash.")
-    body = sorted({ja: tr for ja, tr in pairs if ja and tr}.items())
-    lines += [xunity.line(ja, tr) for ja, tr in body]
+    table = {ja: tr for ja, tr in pairs if ja and tr}
+    written = set()
+    for heading, sources in sections or ():
+        body = [ja for ja in dict.fromkeys(sources) if ja in table and ja not in written]
+        if body:
+            lines += ["", f"// == {_one_line(heading)} =="] + [xunity.line(ja, table[ja]) for ja in body]
+            written.update(body)
+    left = sorted(ja for ja in table if ja not in written)
+    if left and written:
+        lines += ["", f"// == {_one_line(rest)} =="]
+    lines += [xunity.line(ja, table[ja]) for ja in left]
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     tmp.replace(path)
-    return len(body)
+    return len(table)
+
+
+def _one_line(heading):
+    return " ".join(str(heading).split()).replace("==", "=") or "…"

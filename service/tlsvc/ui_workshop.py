@@ -29,6 +29,7 @@ from .ui import APP, card, muted, plain, set_progress
 
 STATUS = {"missing": ("Missing", "#f09b9b"), "machine": ("Machine", "#a9c7df"), "redone": ("Redone", "#a9c7df"),
           "checked": ("Checked", "#82e6bd"), "file": ("Your file", "#f0ca7c"), "glossary": ("Glossary", "#c9d6e3")}
+SORTS = ("Reading order", "Problems first")
 FILTERS = (("All lines", None), ("Missing", {"missing"}), ("Machine (not checked)", {"machine", "redone"}),
            ("Checked", {"checked"}), ("From your files", {"file"}), ("Glossary terms", {"glossary"}))
 
@@ -43,7 +44,7 @@ def _one_line(s, n=160):
 
 
 class LinesModel(QAbstractTableModel):
-    HEAD = ("Japanese", "Translation", "Status", "Where")
+    HEAD = ("Japanese", "Translation", "Status", "Section")
 
     def __init__(self, win):
         super().__init__()
@@ -83,7 +84,7 @@ class LinesModel(QAbstractTableModel):
             if col == 2:
                 label = STATUS[ln.kind][0]
                 return label + (" ⚠" if ln.warnings and ln.kind != "missing" else "")
-            return ln.where
+            return ln.section
         if role == Qt.ItemDataRole.EditRole and col == 1:
             return ln.text
         if role == Qt.ItemDataRole.ForegroundRole:
@@ -97,6 +98,7 @@ class LinesModel(QAbstractTableModel):
                 tip.append("→ " + ln.text)
             if ln.file:
                 tip.append(f"From {ln.file}")
+            tip.append(f"{ln.section} ({ln.where})")
             tip += ln.warnings
             return "\n".join(tip)
         return None
@@ -189,6 +191,17 @@ class WorkshopWindow(QMainWindow):
         self.where_box.addItem("Everywhere")
         self.where_box.currentIndexChanged.connect(self.apply_filter)
         row.addWidget(self.where_box)
+        self.section_box = QComboBox()       # a story episode, a menu…: the ready-made file's headings
+        self.section_box.addItem("All sections")
+        self.section_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.section_box.setMinimumContentsLength(24)
+        self.section_box.setMaxVisibleItems(30)
+        self.section_box.currentIndexChanged.connect(self.apply_filter)
+        row.addWidget(self.section_box, 1)
+        self.sort_box = QComboBox()
+        self.sort_box.addItems(SORTS)
+        self.sort_box.currentIndexChanged.connect(self.apply_filter)
+        row.addWidget(self.sort_box)
         self.disagree_cb = QCheckBox("Disagrees with the glossary")
         self.disagree_cb.toggled.connect(self.apply_filter)
         row.addWidget(self.disagree_cb)
@@ -216,7 +229,8 @@ class WorkshopWindow(QMainWindow):
         h.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         h.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         h.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        h.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        h.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        h.resizeSection(3, 300)
         self.table.selectionModel().selectionChanged.connect(self.show_detail)
         split.addWidget(self.table)
 
@@ -434,6 +448,7 @@ class WorkshopWindow(QMainWindow):
     def on_event(self, kind, p):
         if kind == "loaded":
             self.fill_where()
+            self.fill_sections()
             self.apply_filter()
             self.update_summary()
             self.fill_terms()
@@ -513,13 +528,27 @@ class WorkshopWindow(QMainWindow):
         self.where_box.setCurrentIndex(max(0, i))
         self.where_box.blockSignals(False)
 
+    def fill_sections(self):
+        current = self.section_box.currentText()
+        self.section_box.blockSignals(True)
+        self.section_box.clear()
+        self.section_box.addItem("All sections")
+        self.section_box.addItems(self.ws.sections())
+        i = self.section_box.findText(current)
+        self.section_box.setCurrentIndex(max(0, i))
+        self.section_box.blockSignals(False)
+
     def apply_filter(self):
         kinds = FILTERS[self.kind_box.currentIndex()][1]
         where = self.where_box.currentText() if self.where_box.currentIndex() > 0 else None
+        section = self.section_box.currentText() if self.section_box.currentIndex() > 0 else None
         rows = self.ws.find(kinds=kinds, text=self.search.text().strip(), origin=where, term=self.term_filter,
-                            disagree=self.disagree_cb.isChecked())
-        order = {"missing": 0, "machine": 1, "redone": 1, "file": 2, "glossary": 3, "checked": 4}
-        rows.sort(key=lambda ln: (not ln.warnings, order[ln.kind], ln.where, ln.source))
+                            disagree=self.disagree_cb.isChecked(), section=section)
+        if self.sort_box.currentIndex() == 0:          # as the game tells it: episode by episode, menu by menu
+            rows.sort(key=lambda ln: ln.order)
+        else:
+            order = {"missing": 0, "machine": 1, "redone": 1, "file": 2, "glossary": 3, "checked": 4}
+            rows.sort(key=lambda ln: (not ln.warnings, order[ln.kind], ln.order))
         self.model.set_rows(rows)
         self.show_detail()
 
@@ -554,7 +583,7 @@ class WorkshopWindow(QMainWindow):
         ln = sel[0]
         self._editing = ln.source
         self.d_source.setText(ln.source)
-        facts = [f"{STATUS[ln.kind][0]} · {ln.where}"]
+        facts = [f"{STATUS[ln.kind][0]} · {ln.where}", ln.section]
         if ln.file:
             facts.append(f"from {ln.file}")
         if ln.ref and ln.origin == "story":
@@ -806,7 +835,8 @@ class WorkshopWindow(QMainWindow):
             return
         path = self._save_as("Export for the phone", f"pc-workshop-{self.lang}.txt")
         if path:
-            n = packs.write(path, self.lang, pairs, title="From the PC translation workshop")
+            n = packs.write(path, self.lang, pairs, title="From the PC translation workshop",
+                            sections=self.ws.grouped(pairs))
             self.on_event("io", f"Saved {n:,} lines to {path}. Import it in the phone app, then tap Translate.")
 
     def push_phone(self):
@@ -820,7 +850,8 @@ class WorkshopWindow(QMainWindow):
             serial, desc = adb.pick()
             tmp = Path(tempfile.mkdtemp(prefix="sntl-phone-")) / f"pc-workshop-{self.lang}.txt"
             try:
-                n = packs.write(tmp, self.lang, pairs, title="From the PC translation workshop")
+                n = packs.write(tmp, self.lang, pairs, title="From the PC translation workshop",
+                                sections=self.ws.grouped(pairs))
                 adb.push_file(serial, tmp, tmp.name)
             finally:
                 tmp.unlink(missing_ok=True)
@@ -836,7 +867,8 @@ class WorkshopWindow(QMainWindow):
             return
         path = self._save_as("Export my corrections", f"corrections-{self.lang}.txt")
         if path:
-            n = packs.write(path, self.lang, pairs, title="Corrections (checked by a person)")
+            n = packs.write(path, self.lang, pairs, title="Corrections (checked by a person)",
+                            sections=self.ws.grouped(pairs))
             self.on_event("io", f"Saved {n:,} corrections to {path}.")
 
     def publish(self, upload):
@@ -860,7 +892,8 @@ class WorkshopWindow(QMainWindow):
             return
 
         def work(cancel):
-            path = pub.write_file(out, self.lang, pairs, title, note, author=ready.REPO.split("/")[0])
+            path = pub.write_file(out, self.lang, pairs, title, note, author=ready.REPO.split("/")[0],
+                                  sections=self.ws.grouped(pairs))
             if not upload:
                 self.bus.event.emit("io", f"Built {path} ({len(pairs):,} lines). Nothing was uploaded.")
                 return

@@ -86,10 +86,16 @@ class Line:
     ready: str = ""                # the ready-made file's line, if it has one
     replaces: str = None           # redone lines: the file line they replaced (a newer one wins again)
     warnings: list = field(default_factory=list)
+    section: str = ""              # where in the game (a story episode, a menu…): the files' heading
+    order: int = 0                 # reading order (the files' line order; lines no file has come last)
 
     @property
     def where(self):
         return WHERE.get(self.origin, self.origin)
+
+
+# the section of lines no translation file places (game scans, the live game): by where they were found
+NOT_PLACED = "Not in the ready-made file · {}"
 
 
 class Workshop:
@@ -120,8 +126,16 @@ class Workshop:
                 "FROM entries e LEFT JOIN translations t ON t.entry_id = e.id AND t.lang = ?", (self.lang,)).fetchall()
         finally:
             tm.close()
-        ready, own = {}, {}
-        for pack in packs.packs(self.lang):
+        ready, own, placed = {}, {}, {}
+        all_packs = packs.packs(self.lang)
+        # sections and reading order: from files with headings first (the ready-made file before own
+        # files), then files without (an older ready-made file, a friend's file): the first one wins
+        for pack in sorted(all_packs, key=lambda p: (not any(p.sections.values()), not p.ready_made)):
+            for ja in pack.entries:
+                if ja not in placed:
+                    placed[ja] = (pack.sections.get(ja) or ("Ready-made file" if pack.ready_made
+                                                            else f"From {pack.path.name}"), len(placed))
+        for pack in all_packs:
             for ja, tr in pack.entries.items():
                 (ready if pack.ready_made else own)[ja] = (tr, pack.path.name)
         exact = self.gl.exact_pairs(self.lang)
@@ -135,12 +149,34 @@ class Workshop:
         for ja in set(ready) | set(own):
             if ja not in lines:
                 lines[ja] = Line(ja, origin="file" if ja in own else "ready")
+        rest = sorted((ln for ja, ln in lines.items() if ja not in placed), key=lambda ln: (ln.where, ln.source))
+        for n, ln in enumerate(rest):
+            placed[ln.source] = (NOT_PLACED.format(ln.where), len(placed) + n)
         for ln in lines.values():
             ln.ready = ready.get(ln.source, ("", ""))[0]
+            ln.section, ln.order = placed[ln.source]
             self._resolve(ln, ready, own, exact)
         with self.lock:
             self.lines = lines
         return lines
+
+    def sections(self):
+        """Section headings in reading order (each once)."""
+        first = {}
+        for ln in list(self.lines.values()):
+            if ln.section not in first or ln.order < first[ln.section]:
+                first[ln.section] = ln.order
+        return sorted(first, key=first.get)
+
+    def grouped(self, pairs):
+        """packs.write's sections for these (ja, translation) pairs: their lines' headings in reading
+        order (texts the table doesn't have go last, sorted)."""
+        at = {ja: self.lines.get(ja) for ja, _ in pairs}
+        known = sorted((ln for ln in at.values() if ln is not None), key=lambda ln: ln.order)
+        out = {}
+        for ln in known:
+            out.setdefault(ln.section, []).append(ln.source)
+        return list(out.items())
 
     @staticmethod
     def _memory_extras(ln, r):
@@ -197,7 +233,10 @@ class Workshop:
         finally:
             tm.close()
         with self.lock:
-            ln = self.lines.get(source) or Line(source)
+            ln = self.lines.get(source)
+            if ln is None:
+                ln = Line(source, order=1 << 30)
+                ln.section = NOT_PLACED.format(ln.where)
             if r is not None:
                 ln.entry_id, ln.memory, ln.memory_status = r["id"], r["translation"] or "", r["status"]
                 self._memory_extras(ln, r)
@@ -212,15 +251,18 @@ class Workshop:
         out["glossary_warnings"] = sum(1 for ln in list(self.lines.values()) if ln.warnings and ln.kind != "missing")
         return out
 
-    def find(self, kinds=None, text="", origin=None, term=None, disagree=False):
+    def find(self, kinds=None, text="", origin=None, term=None, disagree=False, section=None):
         """Lines matching every given filter. text: in the Japanese or the translation (case-blind);
-        term: a glossary term whose Japanese the line uses; disagree: lines missing a term's form."""
+        term: a glossary term whose Japanese the line uses; disagree: lines missing a term's form;
+        section: a heading of sections()."""
         low = text.lower()
         out = []
         for ln in list(self.lines.values()):
             if kinds and ln.kind not in kinds:
                 continue
             if origin and ln.where != origin:
+                continue
+            if section is not None and ln.section != section:
                 continue
             if low and low not in ln.source.lower() and low not in ln.text.lower():
                 continue

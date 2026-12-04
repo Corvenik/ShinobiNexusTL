@@ -83,7 +83,10 @@ O app é em inglês: os nomes de botões e opções aparecem aqui como estão ne
 Um arquivo de tradução é texto simples, uma linha por texto: `japonês=tradução`. Sequências
 especiais: `\n` é uma quebra de linha e `\=` é um sinal de igual. Linhas que começam com `//` são
 comentários; `// language: pt-BR` define o idioma (se faltar, ele vem do nome do arquivo, por
-exemplo `historia-pt-BR.txt`, ou é inglês).
+exemplo `historia-pt-BR.txt`, ou é inglês). Os arquivos prontos seguem a ordem de leitura, agrupados
+sob títulos como `// == História principal · Prólogo, Episódio 1: Assalto ==` (episódios da história,
+histórias de personagem, falas da tela inicial, nomes, menus, textos da interface, dados do jogo); os
+títulos também são comentários.
 
 - **Prontos:** o app baixa esses arquivos da release
   [Ready-made translations](https://github.com/Newangel105/ShinobiNexusTL/releases/tag/translations)
@@ -104,7 +107,9 @@ exemplo `historia-pt-BR.txt`, ou é inglês).
 
 **Language → Translation workshop…** mostra todos os textos conhecidos do jogo numa única tabela: o
 japonês, a tradução que o jogo mostra, se ela falta, se é da máquina ou conferida por uma pessoa, e de
-onde vem.
+onde vem. As linhas ficam na ordem de leitura (**Reading order**, ou **Problems first** para os
+problemas primeiro), e a lista de **seções** escolhe um episódio da história, as falas de uma
+personagem na tela inicial, um menu ou um tipo de dado do jogo.
 
 - **Corrigir uma linha:** clique duas vezes na tradução, ou selecione a linha e edite embaixo. A sua
   linha fica *conferida*: o modelo nunca a substitui, e ela vale mais que qualquer arquivo. O app não

@@ -455,6 +455,35 @@ class TranslationFiles(unittest.TestCase):
             finally:
                 packs.TRANSLATIONS, packs.READY = old, old_ready
 
+    def test_section_headings(self):
+        """`// == … ==` headings: written in the given order, read back per line, never taken for
+        the file's header (language, title) or for a line."""
+        from tlsvc import packs
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.txt"
+            n = packs.write(p, "pt-BR", [("開く", "Abrir"), ("閉じる", "Fechar"), ("おはよう。", "Bom dia."), ("決定", "OK"),
+                                         ("未訳", "")],
+                            title="T", sections=[("História · Episódio 1", ["おはよう。", "未訳"]),
+                                                 ("Menus · Common", ["閉じる", "開く", "おはよう。"])],
+                            rest="Outras linhas")
+            text = p.read_text(encoding="utf-8")
+            pack = packs.read(p)
+            plain = Path(d) / "plain.txt"
+            packs.write(plain, "en", [("開く", "Open"), ("閉じる", "Close")])
+            plain_text = plain.read_text(encoding="utf-8")
+        self.assertEqual(n, 4)
+        self.assertEqual(text.split("// One text per line", 1)[1].split("\n", 1)[1],
+                         "\n// == História · Episódio 1 ==\nおはよう。=Bom dia.\n"
+                         "\n// == Menus · Common ==\n閉じる=Fechar\n開く=Abrir\n"
+                         "\n// == Outras linhas ==\n決定=OK\n")
+        self.assertEqual((pack.language, pack.title, pack.bad_lines, list(pack.entries)),
+                         ("pt-BR", "T", 0, ["おはよう。", "閉じる", "開く", "決定"]))
+        self.assertEqual(pack.sections, {"おはよう。": "História · Episódio 1", "閉じる": "Menus · Common",
+                                         "開く": "Menus · Common", "決定": "Outras linhas"})
+        self.assertNotIn("// ==", plain_text)                     # no sections: sorted, as before
+        self.assertTrue(plain_text.endswith("// One text per line: Japanese=translation. Escapes: \\n line break, "
+                                            "\\= equals sign, \\\\ backslash.\n閉じる=Close\n開く=Open\n"))
+
 
 class ReadyMade(unittest.TestCase):
     """Ready-made translations from a stand-in for the GitHub release (a local web server)."""
@@ -1963,6 +1992,43 @@ class Workshop(unittest.TestCase):
             finally:
                 restore()
 
+    def test_sections_in_reading_order(self):
+        """Lines carry the ready-made file's headings and order; own files' lines it doesn't have
+        follow, then lines no file has (by where they were found). Exports keep the grouping."""
+        from tlsvc import packs, workshop
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tm = TM(d / "tm.sqlite")
+            tm.add_source("新しい台詞。", "story", "Speaker: 紅姫.")
+            tm.close()
+            ws, restore = _workshop_env(d)
+            try:
+                packs.write(d / "ready" / "ShinobiNexus-translation-en.txt", "en",
+                            [("閉じる", "Close"), ("おはよう。", "Morning."), ("今日は晴れ。", "Sunny today.")],
+                            sections=[("Main story · Episode 1", ["今日は晴れ。", "おはよう。"]), ("Menus · Common", ["閉じる"])])
+                packs.write(d / "own" / "friend-en.txt", "en", [("開く", "Open"), ("閉じる", "Shut")])
+                ws.load()
+                order = [ln.source for ln in sorted(ws.lines.values(), key=lambda ln: ln.order)]
+                self.assertEqual(order, ["今日は晴れ。", "おはよう。", "閉じる", "開く", "新しい台詞。"])
+                self.assertEqual(ws.sections(), ["Main story · Episode 1", "Menus · Common", "From friend-en.txt",
+                                                 "Not in the ready-made file · Story"])
+                self.assertEqual(ws.lines["閉じる"].section, "Menus · Common")      # the own file's line, the ready heading
+                found = sorted(ws.find(section="Main story · Episode 1"), key=lambda ln: ln.order)
+                self.assertEqual([ln.source for ln in found], ["今日は晴れ。", "おはよう。"])
+                pairs = sorted([("閉じる", "Shut"), ("おはよう。", "Morning!"), ("未知", "?")])
+                self.assertEqual(ws.grouped(pairs), [("Main story · Episode 1", ["おはよう。"]), ("Menus · Common", ["閉じる"])])
+                # an older ready-made file without headings: a file of one's own with them gives the sections
+                packs.write(d / "ready" / "ShinobiNexus-translation-en.txt", "en",
+                            [("閉じる", "Close"), ("おはよう。", "Morning."), ("今日は晴れ。", "Sunny today.")])
+                packs.write(d / "own" / "friend-en.txt", "en", [("おはよう。", "Hi."), ("今日は晴れ。", "Sunny.")],
+                            sections=[("Story · Episode 1", ["今日は晴れ。", "おはよう。"])])
+                ws.load()
+                order = [(ln.source, ln.section) for ln in sorted(ws.lines.values(), key=lambda ln: ln.order)]
+                self.assertEqual(order, [("今日は晴れ。", "Story · Episode 1"), ("おはよう。", "Story · Episode 1"),
+                                         ("閉じる", "Ready-made file"), ("新しい台詞。", "Not in the ready-made file · Story")])
+            finally:
+                restore()
+
     def test_read_pairs_keeps_lines_without_translation(self):
         from tlsvc import workshop
         with tempfile.TemporaryDirectory() as d:
@@ -2151,6 +2217,59 @@ class GameFiles(unittest.TestCase):
              "ref": "a mission"}], gl)
         master = [(i["text"], i["origin"], i["ref"]) for i in items if i["origin"] == "master"]
         self.assertEqual(master, [("ランクを{0}まで上げよう", "master", "a mission")])
+
+    def test_sections_in_reading_order(self):
+        """Story episodes in the game's order (main story, character stories, extra), each scene's lines
+        by number and its choices after them, then home lines per character, names, menus, labels and
+        the game data by kind; headings from the game's titles when given."""
+        from tlsvc import gametext
+        gl = Glossary(Path(tempfile.gettempdir()) / "no-such-glossary.tsv")
+        line = lambda scene, i, text, c="c1": {"kind": "mono", "asset": scene, "path": f"_text[{i}].message",  # noqa: E731
+                                               "text": text, "container": c}
+        recs = [
+            {"kind": "master", "asset": "skill_mst", "path": "name", "text": "居合斬り", "ref": ""},
+            {"kind": "master", "asset": "item_mst", "path": "name", "text": "回復薬", "ref": ""},
+            {"kind": "master", "asset": "skill_level_mst", "path": "description", "text": "敵単体に攻撃", "ref": ""},
+            {"kind": "master", "asset": "zzz_mst", "path": "name", "text": "謎", "ref": ""},
+            {"kind": "mono", "asset": "Q", "path": "_message1", "text": "外を見る", "container": "c2"},
+            line("Text_ADV_CH_001001_01", 0, "紅姫の話。", "c9"),
+            line("Text_ADV_MS_010101_01", 1, "二行目。", "c2"),
+            line("Text_ADV_MS_010101_01", 0, "一行目。", "c2"),
+            line("Text_ADV_MS_010000_01", 0, "序章です。", "c3"),
+            line("Text_ADV_SC_HEBIJO_1_1", 0, "仮の場面。", "c4"),
+            line("Text_ADV_EX_001001_01", 0, "おまけ。", "c5"),
+            {"kind": "mono", "asset": "1002_Interaction", "path": "rows[1].message", "text": "二番目。"},
+            {"kind": "mono", "asset": "1001_Interaction", "path": "rows[0].message", "text": "先生！"},
+            {"kind": "mono", "asset": "Text_ADV_MS_010000_01", "path": "_text[0].name", "text": "紅姫", "container": "c3"},
+            {"kind": "sheet", "asset": "Present", "key": "k", "text": "件", "local": True},
+            {"kind": "sheet", "asset": "Common", "key": "Close", "text": "閉じる", "local": True},
+            {"kind": "mono", "asset": "Btn", "path": "m_text", "text": "決定", "local": True},
+        ]
+        items = gametext.collect(recs, gl)
+        got = [(h, [i["text"] for i in lines]) for h, lines in gametext.sections(items)]
+        self.assertEqual(got, [
+            ("Main story · MS_010000_01", ["序章です。"]),
+            ("Main story · MS_010101_01", ["一行目。", "二行目。", "外を見る"]),
+            ("Character story · CH_001001_01", ["紅姫の話。"]),
+            ("Extra story · EX_001001_01", ["おまけ。"]),
+            ("Other scenes · SC_HEBIJO_1_1", ["仮の場面。"]),
+            ("Home screen lines · 1001", ["先生！"]),
+            ("Home screen lines · 1002", ["二番目。"]),
+            ("Names (who speaks)", ["紅姫"]),
+            ("Menus · Common", ["閉じる"]),
+            ("Menus · Present", ["件"]),
+            ("Screen labels", ["決定"]),
+            ("Game data · skills", ["居合斬り", "敵単体に攻撃"]),         # the skill's name before its levels
+            ("Game data · items", ["回復薬"]),
+            ("Game data · other", ["謎"])])
+        # the origins (what kind of text, for the model) don't change with the grouping
+        self.assertEqual({i["text"]: i["origin"] for i in items}["外を見る"], "choice")
+        titles = {"scene:Text_ADV_MS_010101_01": ("História principal · Capítulo 1, Episódio 1: Novato", (0, 1, 1, 1, "")),
+                  "scene:Text_ADV_MS_010000_01": ("História principal · Prólogo", (0, 1, 2, 1, ""))}
+        got = [h for h, _ in gametext.sections(items, "pt-BR", titles)]
+        self.assertEqual(got[:3], ["História principal · Capítulo 1, Episódio 1: Novato", "História principal · Prólogo",
+                                   "História de personagem · CH_001001_01"])
+        self.assertEqual(got[-1], "Dados do jogo · outros")
 
 
 class PhoneAdb(unittest.TestCase):

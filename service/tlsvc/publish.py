@@ -31,9 +31,9 @@ def file_name(lang):
     return f"ShinobiNexus-translation-{lang}.txt"
 
 
-def write_file(out_dir, lang, pairs, title, note="", author=""):
+def write_file(out_dir, lang, pairs, title, note="", author="", sections=None):
     path = Path(out_dir) / file_name(lang)
-    packs.write(path, lang, pairs, title=title, author=author, note=note)
+    packs.write(path, lang, pairs, title=title, author=author, note=note, sections=sections)
     return path
 
 
