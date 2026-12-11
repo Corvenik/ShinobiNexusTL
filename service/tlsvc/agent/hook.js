@@ -1495,7 +1495,32 @@ function bindPictures(core, ugui) {
   const rmiss = Object.keys(R).filter((k) => !R[k]);
   if (rmiss.length) log('hook-missing', { label: 'pictures (wider ones): ' + rmiss.join(', ') });
   B.resize = rmiss.length ? null : R;
+  // only for the pictures an animation puts in (a page title switching between its pages' pictures)
+  const A = {
+    mi: findMethod(img, 'OnDidApplyAnimationProperties', []),
+    setField: Module.findExportByName(ga.name, 'il2cpp_gc_wbarrier_set_field'),
+    isSub: Module.findExportByName(ga.name, 'il2cpp_class_is_subclass_of'),
+  };
+  const amiss = Object.keys(A).filter((k) => A[k] === null);
+  if (amiss.length) log('hook-missing', { label: 'pictures (animated ones): ' + amiss.join(', ') });
+  B.anim = amiss.length ? null : {
+    mi: A.mi, imageClass: img, classes: new Map(),     // class -> is an Image
+    setField: new NativeFunction(A.setField, 'void', ['pointer', 'pointer', 'pointer']),
+    isSub: new NativeFunction(A.isSub, 'uint8', ['pointer', 'pointer', 'uint8']),
+  };
   return B;
+}
+
+// obj is a UI Image (or a kind of Image): its sprite field can be read
+function isImage(obj) {
+  const k = api.object_get_class(obj);
+  const key = k.toString();
+  let v = P.anim.classes.get(key);
+  if (v === undefined) {
+    v = k.equals(P.anim.imageClass) || P.anim.isSub(k, P.anim.imageClass, 0) !== 0;
+    P.anim.classes.set(key, v);
+  }
+  return v;
 }
 
 // The entry for the sprite an Image is about to show (null: not one of ours). Looked up once per sprite
@@ -1631,6 +1656,27 @@ function hookPictures(core, ugui) {
       try {
         const e = pictureFor(args[0].add(P.spriteField).readPointer(), args[0]);
         if (e !== null) { P.setSprite(args[0], e.sprite); picShown(e, args[0]); }
+      } catch (err) { picFail(err); }
+    },
+  });
+  // An animation that switches an Image's picture (Mission Select's title, 忍務選択 <-> イベント一覧, in the
+  // page-change clips) writes the sprite field itself, without set_sprite, and then tells the Image, which
+  // redraws: ours goes into the field first. Every frame the animation writes again, so this runs again.
+  if (P.anim === null) return;
+  attachOnce(P.anim.mi, 'Image.OnDidApplyAnimationProperties (pictures)', {
+    onEnter(args) {
+      try {
+        const img = args[0];
+        if (img.isNull() || !isImage(img)) return;
+        const field = img.add(P.spriteField);
+        const e = pictureFor(field.readPointer(), img);
+        if (e === null) return;
+        P.anim.setField(img, field, e.sprite);
+        if (e.wide) {
+          const sd = P.resize.sizeDelta(P.resize.rectTransform(img));
+          if (Math.abs(sd[0] - e.w) > 0.5 || Math.abs(sd[1] - e.h) > 0.5) P.resize.setNative(img);
+        }
+        if (!e.animated) { e.animated = true; picStats.swapped++; }
       } catch (err) { picFail(err); }
     },
   });
