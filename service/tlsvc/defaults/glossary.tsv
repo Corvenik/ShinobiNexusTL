@@ -14,6 +14,7 @@ ja	en	kind	note	source	pt-BR
 輝立天翔学院	Kiritsu Tensho Academy	school	new academy in this game	Senran Kagura wiki	Academia Kiritsu Tensho
 半蔵学院	Hanzo National Academy	school		Senran Kagura Burst (English release)	Academia Nacional Hanzo
 秘伝忍法	Secret Ninja Art	term		Senran Kagura Shinovi Versus (English release)	Arte Ninja Secreta
+秘伝忍法	Secret Art	label	on its own only: the card filter's button, the formation's skill title (sentences keep Secret Ninja Art)	the user, 2026-12-09	Arte Secreta
 忍転身	Shinovi Transformation	term	the game spells it Shinovi	player feedback 2026-12-02	Transformação Shinovi
 忍法	Ninja Art	term	matches Secret Ninja Art	project choice	Arte Ninja
 先生	Sensei	term	what the characters call the player	project choice	Sensei
@@ -64,10 +65,10 @@ ja	en	kind	note	source	pt-BR
 所持	Owned	label	amount owned, in a narrow box before the number ("Possession" was cut off)	project choice	Possui
 強敵忍務	Boss Mission	term	the shop tab and quests where Boss Medals drop (as Boss Medal)	project choice	Missão de Chefe
 強敵メダル	Boss Medal	term	medals from boss quests (強敵 = strong foe; the quests are marked BOSS); "Strong Enemy Medal" overflowed the Ninja Shop's side panel	project choice	Medalha de Chefe
-【初級】	[Easy]	label	quest difficulty in the quest list: short, the label sits right before Rec. Power	project choice	[Fácil]
-【中級】	[Normal]	label		project choice	[Normal]
-【上級】	[Hard]	label		project choice	[Difícil]
-【超級】	[Expert]	label		project choice	[Extremo]
+【初級】	Easy	label	quest difficulty in the quest lists, without brackets: in the story event's boss list it sits right before Rec. Power, and the game lays the two boxes out overlapping ("[Expert]Rec. Power", 2026-12-09)	project choice	Fácil
+【中級】	Normal	label		project choice	Normal
+【上級】	Hard	label		project choice	Difícil
+【超級】	Expert	label		project choice	Extremo
 助っ人スキル	Helper Skill	label	formation panel (drawn in a picture: for text in pictures)	project choice	Hab. ajudante
 解散	Disband	label	formation button (drawn in a picture: for text in pictures)	project choice	Desfazer
 配置変更	Change Layout	label	formation button (drawn in a picture: for text in pictures)	project choice	Mudar posição
@@ -171,6 +172,10 @@ Like	Like	term	the diorama Like feature (the game writes it in English)	project 
 怨楼血	Onrouchi	name	boss of the first Yoma's Box	project choice 2026-12-03
 想い、閃く夜の月	Thoughts Flash Under the Night Moon	term	story event title	project choice 2026-12-03	Pensamentos Brilham sob a Lua da Noite
 想月	Night Moon	term	short for the story event 想い、閃く夜の月, in item names	project choice 2026-12-03	Lua da Noite
+想い、閃く夜の月 初級	Night Moon: Easy	label	an event boss quest, by the event's short name (想月): in the Event BOSS list the quest name gets a 270 px box, where the full title shrank to a tiny size and was cut off (2026-12-09)	project choice 2026-12-09	Lua da Noite: Fácil
+想い、閃く夜の月 中級	Night Moon: Normal	label		project choice 2026-12-09	Lua da Noite: Normal
+想い、閃く夜の月 上級	Night Moon: Hard	label		project choice 2026-12-09	Lua da Noite: Difícil
+想い、閃く夜の月 超級	Night Moon: Expert	label		project choice 2026-12-09	Lua da Noite: Extremo
 八蛇咬神社	Hachijako Shrine	term	Benihime's family shrine; the official reading is unknown, this is the on-reading	project choice 2026-12-03	Santuário Hachijako
 機巧衆	Kikoshu	term	the mechanical enemy squad (壱式 = Type-1 … 伍式 = Type-5)	project choice 2026-12-03	Kikoshu
 善忍	Good Ninja	term	the good side (善 = Good); was Zenin, Benevolent	Senran Kagura English releases ("good shinobi")	Ninja do Bem

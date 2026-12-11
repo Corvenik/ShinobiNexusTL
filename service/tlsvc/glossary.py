@@ -4,7 +4,9 @@ one, the model gets the English form and keeps or adapts it. Lines starting with
 
 A text that is exactly a glossary term is translated with the term's form, never by the model.
 Terms of kind "label" apply only that way, to a whole text: short forms for tight UI labels (stat
-names: 物攻 → P.ATK), while sentences keep the model's wording. Terms of kind "stat" apply in
+names: 物攻 → P.ATK), while sentences keep the model's wording. A text the game puts together from
+labels only (a stat and its attribute: 物攻 (陰)) is a label too: P.ATK (Yin), not "physical attack
+(Yin)", which ran past its tag on the Ninja Beast Scroll. Terms of kind "stat" apply in
 menus, skills and item texts but not in story dialogue (体力 is HP on a stat panel, "stamina" or
 "strength" when a character talks).
 
@@ -35,6 +37,8 @@ _HIRAGANA = re.compile(r"[ぁ-ゖ]")
 # after a one-kanji name: a particle or a form of address; other kana make it a word (響く, 祈り).
 # くん before で/だ is the verb (響くんですよね "it resonates"), not the honorific.
 _AFTER_NAME = re.compile(r"(?:は|が|を|に|の|と|も|へ|や|で|よ|ね|さん|ちゃん|くん(?![でだ])|様|さま|先輩)")
+# what joins labels into one label: 物攻 (陰), 物攻・物防, 物攻/物防
+_JOINERS = re.compile(r"[\s()（）\[\]［］・/／]*")
 
 
 def _katakana(word: str) -> bool:
@@ -113,10 +117,27 @@ class Glossary:
                 out[t.ja] = form
         return out
 
+    def label_parts(self, text: str):
+        """The label terms of a text made of labels only, joined by brackets, dots or slashes (物攻 (陰),
+        a stat with its attribute as the game's panels show it), else None. A text that is exactly one
+        term isn't put together: exact() has it."""
+        rest, found = text, []
+        for t in self.terms:                       # longest first
+            if t.kind == "label" and t.ja in rest:
+                found.append(t)
+                rest = rest.replace(t.ja, "\0")    # nothing matches across a term taken out
+        if not found or not _JOINERS.fullmatch(rest.replace("\0", "")) or \
+                (len(found) == 1 and text.strip() == found[0].ja):
+            return None
+        return found
+
     def matches(self, text: str, origin: str = None):
         """The terms a text uses. origin: how the text was found (pipeline origins); terms of kind
         "stat" (体力 = HP) don't apply to story dialogue, where the word means what it says
-        (体力を消耗 "worn out")."""
+        (体力を消耗 "worn out"). A text put together from labels uses those labels (label_parts)."""
+        parts = self.label_parts(text)
+        if parts is not None:
+            return parts
         found, covered = [], text
         prose = origin in PROSE
         for t in self.terms:

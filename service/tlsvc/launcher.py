@@ -16,11 +16,11 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from . import dmm, game, packs, pipeline, webview, xunity
+from . import dmm, game, packs, pictures, pipeline, webview, xunity
 from .db import RANK, TM
 from .engine import Engine
 from .glossary import Glossary
-from .hook import HookSession
+from .hook import HookSession, guard_ok
 from .live import LiveTranslator
 from .llama import free_port
 from .ocr.text import OwnedText
@@ -46,6 +46,8 @@ DEFAULTS = {
     "fit_text": True,                # wrap/auto-size translated text that would overflow its box
     "translate_web": True,           # translate the in-game web pages (news, gacha rates) in place
     "ocr": True,                     # translate text drawn in pictures (buttons, banners), as an overlay
+    "pictures": False,               # show English versions of menu pictures (pictures.py); text in pictures
+                                     # (ocr) is off meanwhile, and "ocr_before_pictures" remembers it
     "resizable_window": False,       # let the player resize the game window (window.py)
     "close_with_game": True,
     "allow_new_engine": False,       # hook a Unity/IL2CPP version never validated before
@@ -83,6 +85,11 @@ def dictionary_pairs(lang="en"):
     return [[s, t] for s, t in table(lang).items()]
 
 
+def picture_files(lang="en"):
+    """English versions of the game's pictures with Japanese drawn in them: pictures/<lang>/<sprite>.png."""
+    return pictures.files(lang)
+
+
 def export_dictionary(lang="en"):
     tm = TM(TM_PATH, lang)
     try:
@@ -116,6 +123,9 @@ class Controller:
         self.test_launch_cmd = None    # test only: replaces the DMM launch (simulates "someone else starts the game")
         self.live_hook = None          # while a session runs: the hook (workshop changes go to the game at once)
         self.live_provider = None      # while a session runs with the local model: shared with the workshop
+        self._gdir = None              # while a session runs: the game's folder
+        self._guarded = {}             # pictures sent that were made from one version of a game file: sprite -> file
+        self._sent_pictures = set()    # the pictures the running session's hook has (names)
         LOGS.mkdir(parents=True, exist_ok=True)
         self._logf = open(LOGS / "launcher.log", "a", encoding="utf-8")
 
@@ -175,6 +185,7 @@ class Controller:
             gdir = Path(s["direct_exe"]).parent if mode == "direct" or self.test_launch_cmd else game_dir(s)
             if not gdir or not (gdir / game.EXE).exists():
                 raise RuntimeError("Shinobi NEXUS isn't installed (or choose its folder under Game)")
+            self._gdir, self._guarded = gdir, {}
             self.emit("status", "Checking the game version...")
             info = game.build_info(gdir)
             verdict = game.check_build(info)
@@ -238,6 +249,22 @@ class Controller:
                         self.emit("log", "Game window: maximizes like any window")
                     elif kind == "detached":
                         self.emit("log", f"hook detached: {p.get('reason')}")
+                    elif kind == "pictures":
+                        self.emit("log", f"Pictures: {p.get('count')} English versions ready in the game"
+                                         + (f" ({p['unreadable']} unreadable files left out)" if p.get("unreadable") else ""))
+                    elif kind == "pictures-shown":
+                        self.emit("log", f"Pictures: {p.get('count')} already on screen switched to English")
+                    elif kind == "picture-failed":
+                        self.emit("log", f"Picture {p.get('name')} left as it is: {p.get('message')}")
+                    elif kind == "picture-size":
+                        size = lambda v: "×".join(str(round(float(x))) for x in (v or [])[:2]) or "?"
+                        made = (f" (made for {size(p.get('match'))})" if p.get("match") else "")
+                        self.emit("log", f"Picture {p.get('name')}.png is {size(p.get('ours'))}{made}, but the game "
+                                         f"shows its {p.get('name')} at {size(p.get('game'))}: that one stays the "
+                                         "game's own (a picture has to be the same size)")
+                    elif kind == "pictures-off":
+                        self.emit("log", f"English pictures switched off for this session ({p.get('reason')}); "
+                                         "the translation carries on")
 
                 hook = HookSession(on_message)
                 pairs = [p for p in dictionary_pairs(lang) if p[0] not in self.test_force_live]
@@ -268,6 +295,7 @@ class Controller:
                 state = "translating"
             self.emit("status", f"Playing — {state}")
             started = time.monotonic()
+            next_guard = started + 5
             while True:
                 if game.is_alive(pid):
                     if self.cancel.is_set():
@@ -277,6 +305,9 @@ class Controller:
                     if live:
                         stats.update(live.stats)
                     self.emit("stats", stats)
+                    if hook and self._guarded and time.monotonic() >= next_guard:
+                        next_guard = time.monotonic() + 5
+                        self._check_guards(hook)
                     time.sleep(1)
                     continue
                 # FastLauncher's observation: some launches end the first process quickly and
@@ -308,8 +339,12 @@ class Controller:
             if agent:
                 self.emit("log", f"Game text: {agent.get('hit', 0)} shown from the dictionary, {agent.get('applied', 0)} "
                                  f"translated live, {agent.get('fitted', 0)} fitted to their box, "
-                                 f"{agent.get('story', 0)} story lines typed out in English by the game, "
-                                 f"{agent.get('revealed', 0)} typed-out steps lengthened")
+                                 f"{agent.get('refitShown', 0) + agent.get('refitLate', 0)} fitted again when shown"
+                                 + (f" ({agent['refitLate']} a frame late)" if agent.get("refitLate") else "")
+                                 + f", {agent.get('story', 0)} story lines typed out in English by the game, "
+                                 f"{agent.get('revealed', 0)} typed-out steps lengthened"
+                                 + (f", {agent.get('picturesMade', 0)} pictures shown in English"
+                                    if agent.get("pictures") else ""))
             if live:
                 st = live.stats
                 self.emit("log", f"Live translation: {st.get('translated', 0)} new, {st.get('from_memory', 0)} from "
@@ -358,7 +393,44 @@ class Controller:
         if self._web_port:   # games we attach to: set before their web browser starts
             config["webviewArgs"] = webview.browser_args(self._web_port)
         hook.post(config)
+        self._sent_pictures, self._guarded = set(), {}      # a new hook: it has none yet
+        self.apply_pictures(hook)
         hook.send_dictionary(pairs)
+
+    def apply_pictures(self, hook=None, only=None):
+        """Give the hook the English pictures if they're switched on (at the start of a session, and while
+        it runs when they're switched on, downloaded or added: `only` those files); switched off, it gets rid
+        of them: the game's own pictures come back as it builds its screens again."""
+        hook = hook or self.live_hook
+        if not hook:
+            return
+        if not self.settings.get("pictures", False):
+            if self._sent_pictures:
+                hook.post({"type": "pictures-drop", "names": sorted(self._sent_pictures)})
+                self.emit("log", "Pictures: switched off; the game's own pictures come back as its screens change")
+            self._sent_pictures, self._guarded = set(), {}
+            return
+        files = list(only) if only is not None else picture_files(self.settings.get("target_lang", "en"))
+        if not files:
+            return
+        res = hook.send_pictures(files, self._gdir)
+        self._sent_pictures |= set(res.get("names", ()))
+        self._guarded = {**self._guarded, **res["guarded"]} if only is not None else res["guarded"]
+        if res["stale"]:
+            self.emit("log", f"Pictures: {len(res['stale'])} left in Japanese: the game has a newer version "
+                             f"of them (an event's picture with new art): {', '.join(res['stale'])}")
+
+    def _check_guards(self, hook):
+        """A picture made from one version of a game file goes back to the game's own once the game downloads a
+        new version (the next event's card under the same name), usually at its title screen."""
+        gone = [n for n, f in self._guarded.items() if not guard_ok(self._gdir, f)]
+        if not gone:
+            return
+        for n in gone:
+            del self._guarded[n]
+        hook.post({"type": "pictures-drop", "names": gone})
+        self.emit("log", f"Pictures: the game downloaded a new version of {', '.join(gone)}; "
+                         "its own picture shows from now on")
 
     def _launch(self, mode, gdir, hook, pairs):
         """Start (or find) the game and put the hook in. Returns its pid, or None if cancelled."""

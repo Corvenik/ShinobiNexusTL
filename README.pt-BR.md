@@ -105,9 +105,11 @@ PC faria.
 ## Bom saber (PC)
 
 - **Dados:** as configurações, o dicionário, os modelos e as traduções baixadas ficam em
-  `%LOCALAPPDATA%\ShinobiNexusTL`. Ao desinstalar, o app pergunta se você quer apagá-los.
+  `%LOCALAPPDATA%\ShinobiNexusTL`; as imagens em inglês ficam na pasta `pictures` dentro da pasta de
+  instalação. Ao desinstalar, o app pergunta se você quer apagá-los.
 - **Verificação de atualização:** quando a janela abre, o app pergunta ao GitHub quais traduções
-  prontas existem. Nada é baixado até você clicar.
+  prontas existem. Nada é baixado até você clicar. Com as [imagens em inglês](#imagens-em-inglês-pc)
+  ligadas, ele também baixa sozinho um conjunto de imagens mais novo.
 - **Dicionário:** vai sendo preenchido enquanto você joga. Cada texto é traduzido uma vez e depois
   aparece na hora.
 - **Idiomas:** inglês, francês, alemão, espanhol, português (Brasil/Portugal), italiano, holandês,
@@ -123,12 +125,33 @@ PC faria.
   banners, os logotipos e os rótulos das telas de personagem ficam como estão, e nada é lido
   enquanto as notícias estão abertas. Ligue ou desligue em **Text in pictures**; o leitor de texto
   (46 MB) é baixado na primeira vez que você joga. Para escondê-lo por um momento: ícone da
-  bandeja → **Show translations of pictures**.
+  bandeja → **Show translations of pictures**. Fica desligado enquanto as
+  [imagens em inglês](#imagens-em-inglês-pc) estão ligadas.
 - **Janela redimensionável e tela cheia:** em **Game**, marque *Let me resize and maximize the game
   window*. Aí dá para arrastar a borda (a janela mantém o formato do jogo), maximizar como qualquer
   janela ou apertar **F11** para tela cheia sem bordas, que continua na tela quando você dá Alt+Tab
   (F11 de novo volta para a janela). O jogo é redesenhado no novo tamanho.
 - **Não é traduzido:** a voz.
+
+## Imagens em inglês (PC)
+
+Os botões, abas e selos dos menus têm o japonês desenhado na própria imagem. Em **English pictures**,
+marque *Replace pictures and buttons with English versions*: o app baixa versões em inglês deles da
+release [English pictures](https://github.com/Newangel105/ShinobiNexusTL-pictures/releases/tag/pictures)
+(conferidas com um SHA-256 publicado), e o jogo mostra essas no lugar das dele. A troca é feita na
+memória enquanto você joga; os arquivos do jogo não mudam. Por enquanto, só em inglês.
+
+- **Texto em imagens** fica desligado enquanto as imagens em inglês estão ligadas (ele leria os
+  mesmos botões). Ele volta como estava quando você as desliga.
+- **Suas próprias imagens:** a pasta `pictures\en` dentro da pasta de instalação (**Open pictures
+  folder** no app). Um PNG ali substitui a imagem do jogo com o mesmo nome e tamanho. **Add a
+  picture…** coloca uma lá para você: confere o tamanho com a imagem que já está na pasta e guarda
+  essa como `<nome>.png.bak`. Uma imagem com o nome certo mas o tamanho errado não é usada, e o log
+  avisa.
+- **Atualizações** nunca sobrescrevem uma imagem que você adicionou ou mudou.
+- **Os cards de evento** mantêm o nome de um evento para o outro. Um card em inglês só aparece
+  enquanto o jogo ainda tem o card a partir do qual ele foi feito; assim, o card de um evento novo
+  fica em japonês até a versão em inglês dele ser publicada.
 
 ## Arquivos de tradução
 
@@ -209,6 +232,8 @@ personagem na tela inicial, um menu ou um tipo de dado do jogo.
 | "could not attach to the game" | Execute o app como administrador |
 | "self-test failed" (modelo local) | Tente outro modelo ou atualize o driver da placa de vídeo |
 | A tradução de uma imagem cobre algo que não deveria | Ícone da bandeja → **Show translations of pictures**, ou desligue **Text in pictures** |
+| Um botão continua em japonês com as imagens em inglês ligadas | Só as imagens do conjunto publicado mudam. O card de um evento novo fica em japonês até a versão em inglês sair. Se preferir, desligue-as e use **Text in pictures** |
+| A sua própria imagem não é usada | O log no app avisa quando o nome bate mas o tamanho não |
 | Qualquer outra coisa (PC) | Veja `data\logs\launcher.log` na pasta de dados |
 | Android: o app pede o Shizuku | Inicie o Shizuku de novo (é preciso depois de cada reinício do celular) |
 | Android: tela preta ou menus em japonês depois que o jogo atualizou | Abra o tradutor com o Shizuku rodando: ele ajusta a tradução. **Restore Japanese** também resolve |

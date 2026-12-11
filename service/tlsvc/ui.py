@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QSpinBox, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from . import engine as engine_mod
-from . import game, models, packs, ready
+from . import game, models, packs, pictures, ready
 from .cloud.providers import PROVIDERS
 from .languages import LANGUAGES
 from .languages import get as get_language
@@ -452,6 +452,11 @@ class Window(QMainWindow):
         self.ready_offers = None       # ready-made translations listed on GitHub (None: not known yet)
         self.ready_error = ""
         self.ready_busy = False
+        self.pic_packs = None          # English picture sets listed on GitHub (None: not known yet)
+        self.pic_error = ""
+        self.pic_busy = False
+        self.pic_note = ""             # what the last download did
+        self.session_info = None       # the running session (for text in pictures switched back on)
         self.ocr = None                # text in pictures (OCR) for the running session
         self.overlay = None
         self.verdict = None
@@ -482,6 +487,7 @@ class Window(QMainWindow):
         body.addWidget(self.cloud_card)
         body.addWidget(self._game_card())
         body.addWidget(self._language_card())
+        body.addWidget(self._pictures_card())
         body.addWidget(self._ocr_card())
         foot = muted("Interface, cloud providers and the picture overlay adapted from DanteTL (Apache-2.0); text in "
                      "pictures read with MeikiOCR (Apache-2.0). Silent DMM launch method from "
@@ -497,6 +503,9 @@ class Window(QMainWindow):
         self.refresh_packs()
         self.refresh_ocr()
         self.load_ready()
+        if self.s.get("pictures", False):
+            self.load_pictures()           # a newer set comes down on its own
+        self.refresh_pictures()
         self.check_build()
 
     # ------------------------------------------------------------ engine
@@ -1143,6 +1152,147 @@ class Window(QMainWindow):
         QMessageBox.information(self, APP, f"Saved {n:,} translations to {path}.\n\nAnyone can use this file by "
                                            "importing it (or putting it in their translations folder).")
 
+    # ------------------------------------------------------------ English pictures (pictures.py)
+    def _pictures_card(self):
+        w, lay = card("English pictures", "Menu buttons, tabs and badges have their Japanese drawn into the "
+                                          "picture. With this on, the game shows English versions of them "
+                                          "instead, downloaded from GitHub. The game's files never change.")
+        self.pic_cb = QCheckBox("Replace pictures and buttons with English versions")
+        self.pic_cb.setChecked(bool(self.s.get("pictures", False)))
+        self.pic_cb.toggled.connect(self.toggle_pictures)
+        lay.addWidget(self.pic_cb)
+        self.pic_label = muted()
+        lay.addWidget(self.pic_label)
+        row = QHBoxLayout()
+        row.addWidget(muted("Your own: a PNG in the pictures folder replaces the game's picture with the same "
+                            "name and size. Updates never overwrite pictures you add or change."), 1)
+        self.pic_retry = QPushButton("Try again")
+        self.pic_retry.clicked.connect(self.load_pictures)
+        b_open = QPushButton("Open pictures folder")
+        b_open.clicked.connect(self.open_pictures)
+        b_add = QPushButton("Add a picture…")
+        b_add.clicked.connect(self.add_picture)
+        for b in (self.pic_retry, b_open, b_add):
+            row.addWidget(b)
+        lay.addLayout(row)
+        return w
+
+    def _pic_pack(self):
+        lang = self.s.get("target_lang", "en")
+        return next((p for p in self.pic_packs or [] if p.language == lang), None)
+
+    def refresh_pictures(self):
+        lang = self.s.get("target_lang", "en")
+        on = bool(self.s.get("pictures", False))
+        n = len(pictures.files(lang))
+        pack, rec = self._pic_pack(), pictures.installed(lang)
+        if self.pic_busy:
+            text = "Getting the English pictures from GitHub" + (f" ({pack.size / 1e6:.1f} MB)…" if pack else "…")
+        elif not on:
+            text = "Off: the game shows its own pictures." + (f" {n:,} English pictures are on this PC." if n else "")
+        else:
+            parts = [f"{n:,} English pictures" + (f" (published {rec['updated']})" if rec and rec.get("updated") else "")
+                     + "." if n else "No English pictures on this PC yet."]
+            if self.pic_error:
+                parts.append(f"Couldn't get them from GitHub ({self.pic_error}).")
+            elif self.pic_packs is not None and pack is None and not n:
+                parts.append(f"None are published for {get_language(lang).name} yet.")
+            if self.pic_note:
+                parts.append(self.pic_note)
+            text = " ".join(parts)
+        self.pic_label.setText(text)
+        self.pic_retry.setVisible(on and bool(self.pic_error) and not self.pic_busy)
+
+    def toggle_pictures(self, on):
+        """English pictures on: text in pictures goes off (it would read the same buttons) and comes back as it
+        was when they're switched off."""
+        on = bool(on)
+        if on:
+            self.s.setdefault("ocr_before_pictures", bool(self.s.get("ocr", True)))
+            self.s["ocr"] = False
+            self.stop_ocr()
+        else:
+            self.s["ocr"] = bool(self.s.pop("ocr_before_pictures", self.s.get("ocr", True)))
+        self.pic_note = ""
+        self.set_setting("pictures", on)
+        self.sync_ocr_box()
+        self.refresh_ocr()
+        self.ctl.apply_pictures()                  # a running game gets them (or lets them go) at once
+        if on:
+            self.load_pictures()                   # downloaded when this PC doesn't have the latest set
+        elif self.s.get("ocr", True) and self.ctl.busy() and self.session_info:
+            self.start_ocr(self.session_info)
+        self.refresh_pictures()
+
+    def load_pictures(self):
+        """Ask GitHub which English pictures are published (a small list) and download the set when this PC
+        doesn't have it yet, or a newer one is out."""
+        if self.pic_busy:
+            return
+        lang = self.s.get("target_lang", "en")
+        self.pic_busy, self.pic_error = True, ""
+
+        def run():
+            listed, pack, err, res = None, None, None, None
+            try:
+                listed = pictures.fetch_index()
+                pack = next((p for p in listed if p.language == lang), None)
+                if pack is not None and pictures.status(pack) != "current":
+                    res = pictures.download(pack)
+            except Exception as e:   # shown in the card
+                err = pictures.describe(e)
+            self.bus.event.emit("pic-done", (listed, err, res))
+
+        threading.Thread(target=run, name="pictures", daemon=True).start()
+        self.refresh_pictures()
+
+    def open_pictures(self):
+        d = pictures.folder(self.s.get("target_lang", "en"))
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            os.startfile(d)
+        except OSError as e:
+            QMessageBox.warning(self, APP, f"Windows didn't allow opening {d}: {e}")
+
+    def add_picture(self):
+        """The player's own picture for one of the game's: chosen on this PC, checked, put in the folder."""
+        from PySide6.QtWidgets import QInputDialog
+        lang = self.s.get("target_lang", "en")
+        start = str(Path.home() / "Pictures")
+        path, _ = QFileDialog.getOpenFileName(self, "Your picture", start, "PNG pictures (*.png)")
+        if not path:
+            return
+        names, stem = pictures.known(lang), Path(path).stem
+        items = names if stem in names else [""] + names
+        name, ok = QInputDialog.getItem(
+            self, APP, "Which of the game's pictures does it replace? Choose one of the pictures already in the "
+                       "folder, or type the game picture's name.", items, items.index(stem) if stem in items else 0,
+            True)
+        name = (name or "").strip()
+        if not ok or not name:
+            return
+        if name.lower().endswith(".png"):
+            name = name[:-4].strip()
+        if (pictures.folder(lang) / (name + ".png")).exists() and QMessageBox.question(
+                self, APP, f"Replace the current {name}.png? It's kept as {name}.png.bak.") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            res = pictures.add(path, name, lang)
+        except pictures.Refused as e:
+            QMessageBox.warning(self, APP, str(e))
+            return
+        except OSError:
+            QMessageBox.warning(self, APP, f"Windows didn't allow writing to {pictures.folder(lang)}. Copy the picture "
+                                           "there yourself, or run the translator as administrator once.")
+            return
+        self.ctl.apply_pictures(only=[res["path"]])   # a running game gets it at once
+        QMessageBox.information(self, APP, " ".join(filter(None, (
+            f"Added {res['path'].name}.",
+            "" if res["checked"] else "Its size couldn't be checked here: if it isn't the size of the game's "
+                                      "picture, the game keeps its own (the log says so).",
+            "" if self.s.get("pictures", False) else "It's used once English pictures are switched on."))))
+        self.refresh_pictures()
+
     # ------------------------------------------------------------ text in pictures (OCR)
     def _ocr_card(self):
         w, lay = card("Text in pictures", "Some buttons, banners and titles are pictures with Japanese drawn in, "
@@ -1150,16 +1300,26 @@ class Window(QMainWindow):
                                           "the translation over them. Text the game shows as text is never read here, "
                                           "so nothing is translated twice.")
         self.ocr_cb = QCheckBox("Translate text in pictures")
-        self.ocr_cb.setChecked(bool(self.s.get("ocr", True)))
         self.ocr_cb.toggled.connect(lambda v: self.set_setting("ocr", bool(v), self.refresh_ocr))
         lay.addWidget(self.ocr_cb)
         self.ocr_label = muted()
         lay.addWidget(self.ocr_label)
+        self.sync_ocr_box()
         return w
+
+    def sync_ocr_box(self):
+        """Ticked as set, but greyed out (and off) while English pictures are on."""
+        pics_on = bool(self.s.get("pictures", False))
+        self.ocr_cb.blockSignals(True)
+        self.ocr_cb.setChecked(bool(self.s.get("ocr", True)) and not pics_on)
+        self.ocr_cb.blockSignals(False)
+        self.ocr_cb.setEnabled(not pics_on)
 
     def refresh_ocr(self):
         from .ocr import models as ocr_models
-        if not self.s.get("ocr", True):
+        if self.s.get("pictures", False):
+            self.ocr_label.setText("Off while English pictures are on. Switching those off brings this back as it was.")
+        elif not self.s.get("ocr", True):
             self.ocr_label.setText("Off: only text the game shows as text is translated.")
         elif ocr_models.ready():
             self.ocr_label.setText("Text reader ready. It uses a little CPU while you play, and the translations "
@@ -1172,7 +1332,7 @@ class Window(QMainWindow):
     def start_ocr(self, info):
         """Start reading text in pictures for a play session (runs once the hook is in)."""
         self.stop_ocr()
-        if not self.s.get("ocr", True):
+        if not self.s.get("ocr", True) or self.s.get("pictures", False):
             return
 
         def run():
@@ -1250,6 +1410,10 @@ class Window(QMainWindow):
         self.refresh_memory()
         self.refresh_ready()
         self.refresh_packs()
+        self.pic_note = ""
+        if self.s.get("pictures", False):
+            self.load_pictures()
+        self.refresh_pictures()
         self.refresh_models()
         self.update_summary()
 
@@ -1514,6 +1678,7 @@ class Window(QMainWindow):
                 self.fill_cloud_models()
                 self.cred_status.setText(f"{len(rows)} models available.")
         elif kind == "session":
+            self.session_info = p
             self.start_ocr(p)
         elif kind == "ocr-started":
             if self.ctl.busy():
@@ -1538,6 +1703,20 @@ class Window(QMainWindow):
                 self.ready_offers = offers
             self.ready_error = err or ""
             self.refresh_ready()
+        elif kind == "pic-done":
+            listed, err, res = p
+            self.pic_busy = False
+            if listed is not None:
+                self.pic_packs = listed
+            self.pic_error = err or ""
+            if res is not None:
+                done = [f"{res[k]:,} {w}" for k, w in (("added", "new"), ("updated", "changed"), ("removed", "removed"))
+                        if res[k]]
+                self.pic_note = " ".join(filter(None, (
+                    f"Just downloaded: {', '.join(done)}." if done else "",
+                    f"{len(res['kept']):,} of yours kept as they are." if res["kept"] else "")))
+                self.ctl.apply_pictures()          # a running game gets them at once
+            self.refresh_pictures()
         elif kind == "ready-done":
             offer, err, backup = p
             self.ready_busy = False
@@ -1561,6 +1740,7 @@ class Window(QMainWindow):
             self.refresh_cloud()
             self.cred_status.setText(str(p))
         elif kind == "finished":
+            self.session_info = None
             self.stop_ocr()
             self.set_busy(False)
             self.s["allow_new_engine"] = False

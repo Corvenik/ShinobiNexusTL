@@ -562,6 +562,167 @@ class ReadyMade(unittest.TestCase):
                 server.server_close()
 
 
+def _png(w, h, seed=0):
+    """A real w x h PNG (one colour per seed)."""
+    import struct
+    import zlib
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    rows = b"".join(b"\x00" + bytes([seed % 256, 40, 80, 255]) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+class EnglishPictures(unittest.TestCase):
+    """English pictures (pictures.py): the published set from a stand-in for the GitHub release (a local
+    folder, as SNTL_PICTURES_BASE allows), the player's own pictures, and what the game gets."""
+
+    def setUp(self):
+        from tlsvc import pictures
+        self.tmp = tempfile.TemporaryDirectory()
+        self.site, self.root = Path(self.tmp.name) / "site", Path(self.tmp.name) / "pictures"
+        self.site.mkdir()
+        self.old = pictures.BASE, pictures.PICTURES
+        pictures.BASE = self.site.as_uri() + "/"
+        pictures.PICTURES = self.root
+        self.p = pictures
+
+    def tearDown(self):
+        self.p.BASE, self.p.PICTURES = self.old
+        self.tmp.cleanup()
+
+    def publish(self, members, extra=()):
+        import hashlib
+        import io
+        import json
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for n, b in members.items():
+                z.writestr(n, b)
+        data = buf.getvalue()
+        (self.site / "pics-en.zip").write_bytes(data)
+        (self.site / "index.json").write_text(json.dumps({"format": 1, "packs": [
+            {"language": "en", "file": "pics-en.zip", "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+             "count": sum(n.endswith(".png") for n in members), "updated": "2026-12-10"},
+            {"language": "en", "file": "../evil.zip", "size": 1, "sha256": "0" * 64},     # a path: refused
+            {"language": "xx", "file": "x.zip", "size": 1, "sha256": "0" * 64},           # unknown language
+            {"language": "en", "file": "big.zip", "size": 1 << 40, "sha256": "0" * 64},   # too large
+            *extra]}), encoding="utf-8")
+        listed = self.p.fetch_index(timeout=5)
+        self.assertEqual([x.file for x in listed], ["pics-en.zip"])
+        return listed[0]
+
+    def test_download_update_and_own_pictures_win(self):
+        import json
+        d = self.p.folder("en")
+        v1 = {"A.png": _png(4, 2, 1), "B.png": _png(6, 2, 1), "B.json": b'{"match": [4, 2]}', "C.png": _png(4, 2, 1)}
+        pack = self.publish(v1)
+        self.assertEqual(self.p.status(pack), "missing")
+        res = self.p.download(pack, timeout=5)
+        self.assertEqual((res["added"], res["updated"], res["removed"], res["kept"]), (3, 0, 0, []))
+        self.assertEqual(self.p.status(pack), "current")
+        self.assertEqual(self.p.installed("en")["count"], 3)
+        self.assertEqual([f.name for f in self.p.files("en")], ["A.png", "B.png", "C.png"])
+        # the player's own: A changed, D added; then a new set changes A and B, drops C, adds E
+        (d / "A.png").write_bytes(_png(4, 2, 7))
+        (d / "D.png").write_bytes(_png(4, 2, 7))
+        v2 = {"A.png": _png(4, 2, 2), "B.png": _png(6, 2, 2), "B.json": b'{"match": [4, 2]}', "E.png": _png(4, 2, 2)}
+        pack2 = self.publish(v2)
+        self.assertEqual(self.p.status(pack2), "update")
+        res = self.p.download(pack2, timeout=5)
+        self.assertEqual((res["added"], res["updated"], res["removed"], res["kept"]), (1, 1, 1, ["A"]))
+        self.assertEqual((d / "A.png").read_bytes(), _png(4, 2, 7))          # theirs wins
+        self.assertEqual((d / "D.png").read_bytes(), _png(4, 2, 7))          # never touched
+        self.assertEqual((d / "B.png").read_bytes(), v2["B.png"])
+        self.assertFalse((d / "C.png").exists())
+        self.assertEqual([f.name for f in self.p.files("en")], ["A.png", "B.png", "D.png", "E.png"])
+        # still theirs at the next update (only what the app put there is recorded)
+        pack3 = self.publish({**v2, "A.png": _png(4, 2, 3)})
+        self.assertEqual(self.p.download(pack3, timeout=5)["kept"], ["A"])
+        self.assertEqual((d / "A.png").read_bytes(), _png(4, 2, 7))
+        # a picture whose .json the player changed stays with it
+        (d / "B.json").write_text('{"match": [5, 2]}', encoding="utf-8")
+        pack4 = self.publish({**v2, "A.png": _png(4, 2, 3), "B.png": _png(6, 2, 4)})
+        self.assertIn("B", self.p.download(pack4, timeout=5)["kept"])
+        self.assertEqual((d / "B.png").read_bytes(), v2["B.png"])
+        self.assertEqual(json.loads((d / "B.json").read_text(encoding="utf-8")), {"match": [5, 2]})
+        # all the pictures deleted by hand: missing again, and the next download brings them back
+        for f in d.iterdir():
+            f.unlink()
+        self.assertEqual(self.p.status(pack4), "missing")
+        self.assertEqual(self.p.download(pack4, timeout=5)["added"], 3)
+
+    def test_bad_downloads_change_nothing(self):
+        import hashlib
+        import io
+        import zipfile
+        good = self.publish({"A.png": _png(4, 2)})
+        self.p.download(good, timeout=5)
+        before = sorted((f.name, f.read_bytes()) for f in self.p.folder("en").iterdir())
+        for members in ({"../A.png": _png(4, 2)}, {"sub/A.png": _png(4, 2)}, {"A.exe": b"MZ"},
+                        {"A.png": b"not a picture"}, {"A.png": _png(4, 2), "a.png": _png(4, 2)},
+                        {"CON.png": _png(4, 2)}, {"A.json": b"[1]"}, {}):
+            pack = self.publish(members) if members else None
+            if pack is None:     # an empty zip
+                buf = io.BytesIO()
+                zipfile.ZipFile(buf, "w").close()
+                data = buf.getvalue()
+                (self.site / "pics-en.zip").write_bytes(data)
+                pack = self.p.Pack("en", "pics-en.zip", len(data), hashlib.sha256(data).hexdigest())
+            with self.assertRaises(IOError, msg=str(list(members))):
+                self.p.download(pack, timeout=5)
+        with self.assertRaises(IOError):            # not the published SHA-256
+            self.p.download(self.p.Pack("en", "pics-en.zip", good.size, "0" * 64), timeout=5)
+        self.assertEqual(sorted((f.name, f.read_bytes()) for f in self.p.folder("en").iterdir()), before)
+        self.assertEqual(self.p.status(good), "current")
+
+    def test_add_checks_name_and_size(self):
+        import json
+        d = self.p.folder("en")
+        d.mkdir(parents=True)
+        (d / "X.png").write_bytes(_png(20, 10, 1))
+        (d / "W.png").write_bytes(_png(30, 10, 1))                          # wider than the game's 20x10
+        (d / "W.json").write_text(json.dumps({"match": [20, 10]}), encoding="utf-8")
+        src = Path(self.tmp.name) / "mine.png"
+
+        def mine(w, h):
+            src.write_bytes(_png(w, h, 9))
+            return src
+        self.assertEqual(self.p.known("en"), ["W", "X"])
+        self.assertEqual((self.p.game_size("X"), self.p.game_size("W"), self.p.game_size("Q")), ((20, 10), (20, 10), None))
+        res = self.p.add(mine(20, 10), "X.png")
+        self.assertEqual((res["path"].read_bytes(), res["checked"]), (_png(20, 10, 9), True))
+        self.assertEqual(res["backup"].read_bytes(), _png(20, 10, 1))      # the one it replaced, never sent
+        self.assertEqual([f.name for f in self.p.files("en")], ["W.png", "X.png"])
+        with self.assertRaises(self.p.Refused):
+            self.p.add(mine(21, 10), "X")
+        self.p.add(mine(30, 10), "W")                                      # our wider size
+        self.p.add(mine(20, 10), "W")                                      # the game's size
+        with self.assertRaises(self.p.Refused):
+            self.p.add(mine(25, 10), "W")
+        self.assertFalse(self.p.add(mine(5, 5), "UI_T_Something_New")["checked"])   # unknown: can't check
+        for bad in ("../evil", "a\\b", "CON", "x:y", " ", "name."):
+            with self.assertRaises(self.p.Refused, msg=bad):
+                self.p.add(mine(20, 10), bad)
+        src.write_bytes(b"GIF89a")
+        with self.assertRaises(self.p.Refused):
+            self.p.add(src, "X")
+
+    def test_the_game_gets_the_folder(self):
+        from tlsvc import launcher
+        d = self.p.folder("en")
+        d.mkdir(parents=True)
+        (d / "A.png").write_bytes(_png(4, 2))
+        (d / "A.json").write_text('{"match": [4, 2]}', encoding="utf-8")
+        (d / "A.png.bak").write_bytes(_png(4, 2))
+        (d / "B.png.part").write_bytes(b"")
+        self.assertEqual([f.name for f in launcher.picture_files("en")], ["A.png"])
+        self.assertEqual(launcher.picture_files("pt"), [])
+        self.assertFalse(launcher.DEFAULTS["pictures"])                     # only when the player switches them on
+
+
 class MemoryConcurrency(unittest.TestCase):
     def test_open_while_another_connection_is_writing(self):
         # Real bug (1.1.0 dev): opening the memory always wrote the schema version, so it failed with
@@ -802,6 +963,19 @@ class GlossaryExact(unittest.TestCase):
         # the short label (P.DEF) stays out of sentences; the sentence form of the stat applies there
         self.assertEqual([(t.kind, t.en) for t in g.matches("物防を20%ダウン")], [("stat", "physical defense")])
         self.assertIn("忍気", [t.ja for t in g.matches("忍気を回復する")])
+        # a label the game puts together from labels (a stat and its attribute, Ninja Beast Scroll): the
+        # labels' short forms ("physical attack (Yin" ran past its tag), checked as such
+        parts = g.matches("物攻 (陰)", "runtime")
+        self.assertEqual(sorted((t.kind, t.en) for t in parts), [("label", "P.ATK"), ("label", "Yin")])
+        self.assertEqual(Glossary.check("P.ATK (Yin)", parts), [])
+        self.assertEqual(Glossary.check("physical attack (Yin)", parts), ["glossary: 物攻 should be 'P.ATK'"])
+        self.assertEqual(Glossary.check("ATQ F. (Yin)", g.matches("物攻 (陰)"), "pt-BR"), [])
+        self.assertEqual(sorted(t.en for t in g.matches("忍気・会心")), ["CRIT", "Energy"])
+        self.assertIsNone(g.label_parts("物攻"))                                 # one whole term: exact()
+        self.assertIsNone(g.label_parts("閃光"))                                 # not labels only
+        sentence = [(t.kind, t.en) for t in g.matches("物攻 (陰)が上がる")]                # a sentence: not a label
+        self.assertIn(("stat", "physical attack"), sentence)
+        self.assertNotIn("label", [kind for kind, _ in sentence])
 
         class Never:
             target, name, model = get("en"), "fake", "m"

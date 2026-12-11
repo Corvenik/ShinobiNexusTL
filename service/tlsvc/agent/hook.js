@@ -32,7 +32,9 @@ const waiting = new Map();       // Japanese -> [{h: weak gchandle, k: kind}]
 const ready = [];                // Japanese sources whose translation arrived (main thread applies)
 const reported = new Set();      // misses already sent this session
 const shown = new Map();         // component -> [visible length of the Japanese, of the translation]
-const stats = { hit: 0, miss: 0, applied: 0, errors: 0, fitted: 0, narrowed: 0, revealed: 0, story: 0 };
+const stats = { hit: 0, miss: 0, applied: 0, errors: 0, fitted: 0, narrowed: 0, revealed: 0, story: 0, refitShown: 0, refitLate: 0 };
+// run at the end of each UI update, on the main thread (the tick's hook: one hook per address, attachOnce)
+const afterUiUpdate = [];
 let enabled = true;
 let fitEnabled = true;
 let setResolution = null;        // UnityEngine.Screen.SetResolution(int, int, FullScreenMode)
@@ -352,8 +354,36 @@ const FIT_MIN_LABEL = 0.55;      // a short one-line label (tab, button) may shr
 // size 18 to 12 in a 1,158-wide scrolling box; measured in the game).
 const FIT_FLOOR = 0.5;
 const FIT_GAP = 6;               // kept free before the next content (layout units)
+// A picture drawn faint behind a text hides nothing: the school crest behind a Shinovi's profile notes is
+// drawn at 4% (a watermark), and was taken for a picture on the notes' lines. The notes were squeezed
+// into the part of their box left of it and ran out of the panel (2026-12-09). Only a picture drawn
+// before the text (behind it), and only above 0: one at 0 may be about to fade in (a badge), or be an
+// invisible button, and still counts as before.
+const FAINT = 0.25;
+// Labels the player found pressed against their button's ends once translated, fitted to the exact width
+// of their box (2026-12-09): 秘伝忍法 in the card filter, against its OFF switch ("Arte Secreta"), and
+// 結晶変換 on the item list's button, against its crystal icon ("Crystal Conversion"). When one of these is
+// centred and too wide for its box at its full size, it keeps BREATHE (a share of that size) from each
+// end, and shrinks a little more. Only these: every other label keeps its whole box.
+const BREATHE_LABELS = new Set(['秘伝忍法', '結晶変換']);
+const BREATHE = 0.3;
 // 'no limit' (Infinity is NaN in the game's script engine, measured: every comparison with it failed)
 const FAR = 1e9;
+// Tags whose right end is cut in by the round end of the white pill next to them (a crescent): the
+// tag's box reaches into the pill, but its colour ends this many sprite pixels before the box's right
+// edge (at mid-height). A label on the tag may only use the coloured part: white text running on into
+// the pill is white on white ("Unlocke" on the story screen, "physical attack (Yin" on the Ninja Beast
+// Scroll, the helper's stats). Every such sprite a UI text sits on, measured in the game's atlases by
+// tools\cut_tags.py (2026-12-07).
+const CUT_TAGS = {
+  UI_T_CharaCard_Text_Bg_01_01: 19, UI_T_Common_Param_Bg_02_01: 24, UI_T_Common_Param_Bg_02_02: 24,
+  UI_T_Common_Param_Bg_02_03: 24, UI_T_Formation_Param_Bg_01_02: 18, UI_T_Gacha_Prt_01: 18,
+  UI_T_Home_Menu_Item_Popup_Detail_Tab_Parts_01: 18, UI_T_Quest_Common_Prt_03: 19, UI_T_Quest_Common_Prt_04: 19,
+  UI_T_Quest_Param_Bg_01_02: 31, UI_T_Quest_Raid_Param_Bg_01: 24, UI_T_Quest_Raid_Score_Bg_Dmg: 35,
+  UI_T_Quest_Raid_Score_Bg_DmgMax: 35, UI_T_Result_Raid_Score_Bg_Dmg: 35, UI_T_Result_Raid_Score_Bg_DmgMax: 35,
+  UI_T_Result_Raid_Score_Bg_Total: 33, UI_T_Shop_Confirm_Prt_01: 28, UI_T_Story_Prt_02: 18,
+  UI_T_Title_Param_Bg_01_02: 23,
+};
 
 // prose: more than one line, or long. Visible characters only: a short label with a highlighted number
 // (絢スタイルの物攻を<style="OR_01">15％</style>アップ, a leader skill in a masked box that grows with
@@ -396,6 +426,37 @@ function bindLayout() {
   if (cp !== null) {
     try { L.classParent = new NativeFunction(cp, 'pointer', ['pointer']); } catch (e) { L.classParent = null; }
   }
+  // optional: the picture a label sits on (a tag cut in by a pill, CUT_TAGS); without it, not checked
+  L.image = null;
+  try {
+    const img = findClass(findImage('UnityEngine.UI.dll'), 'UnityEngine.UI', 'Image');
+    const spr = findClass(core, 'UnityEngine', 'Sprite');
+    const uobj = findClass(core, 'UnityEngine', 'Object');
+    const I = {
+      sprite: nf(img, 'get_overrideSprite', [], 'pointer', ['pointer', 'pointer']),
+      type: nf(img, 'get_type', [], 'int', ['pointer', 'pointer']),
+      ppu: nf(img, 'get_pixelsPerUnit', [], 'float', ['pointer', 'pointer']),
+      border: nf(spr, 'get_border', [], ['float', 'float', 'float', 'float'], ['pointer', 'pointer']),
+      spriteRect: nf(spr, 'get_rect', [], ['float', 'float', 'float', 'float'], ['pointer', 'pointer']),
+      name: nf(uobj, 'get_name', [], 'pointer', ['pointer', 'pointer']),
+    };
+    let ok = img !== null;
+    for (const k in I) if (I[k] === null) ok = false;
+    if (ok) {
+      I.klass = img;
+      I.multiplier = nf(img, 'get_pixelsPerUnitMultiplier', [], 'float', ['pointer', 'pointer']);  // Unity 2019.3+
+      L.image = I;
+    }
+  } catch (e) { L.image = null; }
+  // optional: how strongly a picture is drawn (FAINT); without it, or without reading class parents,
+  // every box counts
+  L.graphic = null;
+  try {
+    const g = findClass(findImage('UnityEngine.UI.dll'), 'UnityEngine.UI', 'Graphic');
+    const color = g === null || L.classParent === null ? null
+      : nf(g, 'get_color', [], ['float', 'float', 'float', 'float'], ['pointer', 'pointer']);
+    if (color !== null) L.graphic = { klass: g, color: color };
+  } catch (e) { L.graphic = null; }
   return L;
 }
 
@@ -418,7 +479,8 @@ function layoutUp(L, t, b) {
   return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
 }
 
-function componentClasses(L, t) {
+// the components of t's GameObject: [{obj, klass}]
+function componentsOf(L, t) {
   const arr = L.comps(L.gameObject(t), L.compType);
   if (arr.isNull()) return [];
   const ps = Process.pointerSize;
@@ -426,9 +488,77 @@ function componentClasses(L, t) {
   const out = [];
   for (let i = 0; i < n && i < 64; i++) {
     const c = arr.add(4 * ps + i * ps).readPointer();
-    if (!c.isNull()) out.push(api.object_get_class(c));
+    if (!c.isNull()) out.push({ obj: c, klass: api.object_get_class(c) });
   }
   return out;
+}
+
+function componentClasses(L, t) {
+  return componentsOf(L, t).map((c) => c.klass);
+}
+
+// klass is `base` or derives from it (as far as the game exports how to read class parents)
+function derivesFrom(L, klass, base) {
+  let k = klass;
+  for (let depth = 0; depth < 8 && k !== null && !k.isNull(); depth++) {
+    if (k.equals(base)) return true;
+    k = L.classParent === null ? null : L.classParent(k);
+  }
+  return false;
+}
+
+// Where the colour of the tag `tag` ends, in the tag's own space (x), if its picture is a tag cut in on
+// the right by a pill (CUT_TAGS); null otherwise. The cut lies in the sprite's right end, which a
+// sliced picture draws at its pixel size and a simple one stretches with the tag.
+function cutTagEnd(L, tag) {
+  const I = L.image;
+  if (I === null) return null;
+  for (const c of componentsOf(L, tag)) {
+    if (!derivesFrom(L, c.klass, I.klass)) continue;
+    const sp = I.sprite(c.obj);
+    if (sp.isNull()) return null;
+    const inset = CUT_TAGS[readStr(I.name(sp))];
+    if (inset === undefined) return null;
+    const r = L.rect(tag);
+    if (!(r[2] > 0.5)) return null;
+    const type = I.type(c.obj);
+    let k;                                         // tag units per sprite pixel at its right end
+    if (type === 1 || type === 2) {                // Sliced, Tiled
+      const ppu = I.ppu(c.obj) * (I.multiplier === null ? 1 : I.multiplier(c.obj));
+      if (!(ppu > 0)) return null;
+      const b = I.border(sp);
+      // narrower than its two ends: not laid out yet (a tag that stretches with a row the layout
+      // hasn't sized: the helper's stats measure 28 wide before it, 145 after)
+      if ((b[0] + b[2]) / ppu > r[2] + 0.5) return null;
+      k = 1 / ppu;
+    } else {                                       // Simple, Filled
+      const sr = I.spriteRect(sp);
+      if (!(sr[2] > 0)) return null;
+      k = r[2] / sr[2];
+    }
+    return r[0] + r[2] - inset * k;
+  }
+  return null;
+}
+
+// t draws something, and only faintly: every picture on it between 0 and FAINT (a watermark)
+function faint(L, t) {
+  const G = L.graphic;
+  if (G === null) return false;
+  try {
+    let drawn = false;
+    for (const c of componentsOf(L, t)) {
+      if (!derivesFrom(L, c.klass, G.klass)) continue;
+      const a = G.color(c.obj)[3];
+      if (!(a > 0 && a < FAINT)) return false;
+      drawn = true;
+    }
+    return drawn;
+  } catch (e) {
+    L.graphic = null;                              // every box counts again, as before
+    fail('layout (faint pictures: not checked from now on)', e);
+    return false;
+  }
 }
 
 function componentNames(L, t) {
@@ -454,7 +584,8 @@ function placesChildren(L, t) {
 //                 (a card's picture over the end of its description), for texts that wrap or centre
 // Content near it: its siblings and their children, and its parent's (the next radio option is the
 // parent's sibling). Something on the same line counts wherever it's drawn; something taller only
-// when it's drawn after the text (on top of it); something around the whole text is its background.
+// when it's drawn after the text (on top of it); something around the whole text is its background;
+// a faint picture behind the text (FAINT: a watermark) doesn't count.
 // What's inside a layer drawn over the whole text belongs to that layer, not to the text's line: the
 // Completed stamp of a step-up mission card is laid over the card as a state (in Japanese too), and
 // the hidden stamp still squeezed the mission text into the card's right half (2026-12-03).
@@ -463,12 +594,15 @@ function placesChildren(L, t) {
 // frame seemed to cover the right half of its message (2026-12-03). Checked against every UI prefab
 // of the game, laid out as saved: these were the only texts that changed, with the gacha header's
 // 無償 label (placed by a layout group) getting the room the real layout gives it.
+// A text on a tag cut in by the pill next to it (CUT_TAGS) may use the tag's coloured part only.
+// A hidden text can't be measured: it is marked `unseen`, and fitted again when shown.
 function layoutLimits(L, obj, align) {
   const none = { room: FAR, left: 0, right: 0 };
   const t = L.transform(obj);
   const self = layoutBox(L, t);
   const parent = L.parent(t);
-  if (self === null || parent.isNull()) return none;
+  if (self === null) return { room: FAR, left: 0, right: 0, unseen: true };   // hidden: measured when shown
+  if (parent.isNull()) return none;
   const grows = componentNames(L, t).indexOf('ContentSizeFitter') >= 0;
   if (grows && componentNames(L, parent).indexOf('ScrollText') >= 0) return none;
   let placed = false;
@@ -477,20 +611,25 @@ function layoutLimits(L, obj, align) {
   const level = (b, me) => Math.min(b[3], me[3]) - Math.max(b[1], me[1]) >= 0.5 * (me[3] - me[1]);
   const around = (b, me) => b[0] <= me[0] + 2 && b[2] >= me[2] - 2;
   let limR = FAR, limL = -FAR;           // where covering content starts (right) / ends (left)
-  const consider = (b, me, after) => {
+  // t: the box's transform (null: not a picture), read only when the box would limit the text
+  const consider = (b, me, after, t) => {
     if (b === null) return;
     if (!level(b, me)) return;                                         // not level with it
     if (around(b, me)) return;                                         // around the whole text
     if (!after && b[3] - b[1] > 3 * (me[3] - me[1])) return;           // a panel behind it
+    let r = limR, l = limL;
     if (align & 1) {                               // left-aligned: whatever starts after its start
-      if (b[0] > me[0] + 2) limR = Math.min(limR, b[0] - me[0]);
+      if (b[0] > me[0] + 2) r = Math.min(r, b[0] - me[0]);
     } else if (align & 4) {                        // right-aligned: whatever ends before its end
-      if (b[2] < me[2] - 2) limL = Math.max(limL, b[2] - me[0]);
+      if (b[2] < me[2] - 2) l = Math.max(l, b[2] - me[0]);
     } else if (b[0] > me[0] + 2 && b[2] >= me[2] - 2) {                // centred: covered from the right
-      limR = Math.min(limR, b[0] - me[0]);
+      r = Math.min(r, b[0] - me[0]);
     } else if (b[0] <= me[0] + 2 && b[2] < me[2] - 2) {                // or from the left
-      limL = Math.max(limL, b[2] - me[0]);
+      l = Math.max(l, b[2] - me[0]);
     }
+    if (r === limR && l === limL) return;
+    if (!after && t !== null && faint(L, t)) return;                   // a watermark behind it (FAINT)
+    limR = r; limL = l;
   };
   const scan = (space, skip, me) => {
     const n = Math.min(L.count(space), 64);
@@ -500,15 +639,25 @@ function layoutLimits(L, obj, align) {
       if (c.equals(skip)) { after = true; continue; }
       if (!isRect(c)) continue;
       const b = layoutBox(L, c);
-      consider(b, me, after);
+      consider(b, me, after, c);
       if (after && b !== null && level(b, me) && around(b, me)) continue;   // a layer over the whole text
       const m = Math.min(L.count(c), 16);
-      for (let j = 0; j < m; j++) consider(layoutUp(L, c, layoutBox(L, L.child(c, j))), me, after);
+      for (let j = 0; j < m; j++) {
+        const cc = L.child(c, j);
+        consider(layoutUp(L, c, layoutBox(L, cc)), me, after, cc);
+      }
     }
   };
   scan(parent, t, self);                           // limits are kept relative to the text's left edge
   const grand = L.parent(parent);
   if (!grand.isNull() && isRect(parent)) scan(grand, parent, layoutUp(L, parent, self));
+  // the text's tag, cut in on the right by the pill next to it: the cut-in part is like content drawn
+  // over the text's line from where the tag's colour ends
+  if (isRect(parent)) {
+    let end = null;
+    try { end = cutTagEnd(L, parent); } catch (e) { end = null; }
+    if (end !== null) consider([end, self[1], Math.max(end, self[2]) + 1, self[3]], self, true, null);
+  }
   const sx = Math.abs(L.scale(t)[0]) || 1;
   const w = self[2] - self[0];
   let room = FAR;
@@ -564,6 +713,7 @@ function bindFitters(tmpText, uText) {
       const known = limits.get(key);
       if (known !== undefined && known.sig === sig) return known;
       const v = layoutLimits(layout, obj, align);
+      if (v.unseen) return v;                        // hidden: its box doesn't change when it's shown
       v.sig = sig;
       if (limits.size > 5000) limits.clear();
       limits.set(key, v);
@@ -612,8 +762,80 @@ function bindFitters(tmpText, uText) {
       narrowed.set(key, { base: base, set: size });
       stats.narrowed++;
     };
+    // one of BREATHE_LABELS, centred and too wide for its box: a little room from the box's ends
+    const breathe = (obj, source) => {
+      if (!BREATHE_LABELS.has(source.trim())) return;
+      if (layout === null || getMargin === null || setMargin === null || getAlign === null || getPrefW === null ||
+          getMax === null || (getAlign(obj) & 2) === 0 || !getAuto(obj)) return;
+      const pad = Math.round(getMax(obj) * BREATHE * 10) / 10;
+      const m = getMargin(obj);                      // left, top, right, bottom
+      if (!(pad > 0) || (m[0] >= pad && m[2] >= pad)) return;
+      let w;
+      try { w = layout.rect(layout.transform(obj))[2]; } catch (e) { fail('layout', e); return; }
+      if (!(w > 0) || !(getPrefW(obj) > w + 0.5)) return;     // fits at its full size: as it is
+      setMargin(obj, [Math.max(m[0], pad), m[1], Math.max(m[2], pad), m[3]]);
+      stats.fitted++;
+    };
+    // Texts translated while hidden (a page or a card that opens later): the game's layout can't be
+    // read then, so they were only fitted to their own box, and the English ran past the number or
+    // the tag next to it (the helper's stats and skills, the shop's item card). They are fitted again
+    // when shown (OnEnable), if they still show that translation: after the UI's layout pass of that
+    // frame (ClipperRegistry.Cull runs between the layout and the building of the text meshes). A page
+    // hidden since it was loaded is laid out there for the first time; before it, its rows still have
+    // the sizes saved in the prefab (the settings' checkbox rows: 0 wide, their labels would shrink to
+    // the floor). Without that hook they are left as they were fitted.
+    const unseen = new Map();        // component -> the Japanese its translation is for
+    const shownQueue = [];           // [{h: weak gchandle, source}]: shown this frame, fitted after its layout
+    const isShown = (obj) => {
+      try { return layout === null || layout.active(layout.gameObject(obj)) !== 0; } catch (e) { return true; }
+    };
+    const fitShownQueue = (late) => {
+      if (shownQueue.length === 0) return;
+      for (const w of shownQueue.splice(0, 256)) {
+        try {
+          const obj = api.gchandle_get_target(w.h);
+          if (!fitEnabled || fitters.tmp === undefined || obj.isNull() || !alive(obj, 'tmp')) continue;
+          if (currentText(kinds.tmp, obj) !== lookup(w.source)) continue;     // it shows something else now
+          fitters.tmp(obj, w.source);
+          if (late) stats.refitLate++; else stats.refitShown++;
+        } catch (e) {
+          fail('fit', e);
+        } finally {
+          api.gchandle_free(w.h);
+        }
+      }
+    };
+    let afterLayout = false;
+    if (layout !== null) {
+      try {
+        const ui = findImage('UnityEngine.UI.dll');
+        const cull = findMethod(findClass(ui, 'UnityEngine.UI', 'ClipperRegistry'), 'Cull', []);
+        const perform = findMethod(findClass(ui, 'UnityEngine.UI', 'CanvasUpdateRegistry'), 'PerformUpdate', []);
+        if (cull !== null && attachOnce(cull, 'ClipperRegistry.Cull (after the UI layout)', { onEnter() { fitShownQueue(false); } })) afterLayout = true;
+        // in case the compiler copied Cull into PerformUpdate (its hook then never runs): at the end of
+        // the UI update, which then shows the text fitted from the next frame on. PerformUpdate is the
+        // tick's hook (attached later, in setup): it runs afterUiUpdate when it leaves
+        if (perform !== null) { afterUiUpdate.push(() => fitShownQueue(true)); afterLayout = true; }
+        if (!afterLayout) log('hook-missing', { label: 'UI layout pass: texts translated while hidden are not fitted again when shown' });
+      } catch (e) { fail('fit-bind', e); afterLayout = false; }
+    }
     if (getAuto && setAuto && getSize && setMin && setMax) {
-      fitters.tmp = (obj, source) => { fitTmp(obj, source); limitWidth(obj, source); clearOfCovers(obj, source); };
+      fitters.tmp = (obj, source) => {
+        fitTmp(obj, source); limitWidth(obj, source); breathe(obj, source); clearOfCovers(obj, source);
+        const key = obj.toString();
+        if (isShown(obj)) { unseen.delete(key); return; }
+        if (unseen.size >= 4000) unseen.delete(unseen.keys().next().value);
+        unseen.set(key, source);
+      };
+      fitters.tmpShown = (obj, text) => {
+        const key = obj.toString();
+        const source = unseen.get(key);
+        if (source === undefined) return;
+        unseen.delete(key);
+        if (!afterLayout || text !== lookup(source)) return;
+        if (shownQueue.length >= 2000) api.gchandle_free(shownQueue.shift().h);
+        shownQueue.push({ h: api.gchandle_new_weakref(obj, 0), source: source });
+      };
       const fitTmp = (obj, source) => {
         // every time, not only the first: a story box is auto-sized after its first (short) line, and
         // its long lines then shrank to the minimum and ran off the screen without ever wrapping
@@ -797,6 +1019,12 @@ function fit(kind, obj, source) {
   const f = fitters[kind];
   if (f === undefined) return;
   try { f(obj, source); } catch (e) { fail('fit', e); }
+}
+
+// a component that is shown, with `text` on it: a translation fitted while it was hidden is fitted again
+function fitShown(kind, obj, text) {
+  if (!fitEnabled || kind !== 'tmp' || fitters.tmpShown === undefined || text === null) return;
+  try { fitters.tmpShown(obj, text); } catch (e) { fail('fit', e); }
 }
 
 function alive(obj, kind) {
@@ -995,6 +1223,7 @@ function hookEnable(kind, label, mi) {
         const s = currentText(k, this.self);
         const r = handleText(label, kind, this.self, s);
         if (r !== null) { k.set(this.self, r, k.setMi); own(kind, this.self, s, r); fit(kind, this.self, s); }
+        else fitShown(kind, this.self, s);
       } catch (e) { fail(label, e); }
     },
   });
@@ -1094,6 +1323,9 @@ function installHooks() {
   const teSet = teClass && defineKind('uie', teClass, false);
   if (teSet) hookSetter('uie', 'UIElements.TextElement.set_text', teSet);
 
+  // Optional: English versions of the pictures with Japanese drawn in them (only if the host sends some).
+  hookPictures(core, ugui);
+
   // Window size (optional, when the player resizes the window): the game's own resolution call.
   try {
     const srMi = findMethod(findClass(core, 'UnityEngine', 'Screen'), 'SetResolution',
@@ -1110,11 +1342,15 @@ function installHooks() {
     attachOnce(tick, 'CanvasUpdateRegistry.PerformUpdate (tick)', {
       onEnter() {
         try { applyReady(); applyStoryReady(); } catch (e) { fail('tick', e); }
+        if (picturesSweep) { picturesSweep = false; try { sweepPictures(); } catch (e) { picFail(e); } }
         if (pendingResolution !== null && setResolution !== null) {
           const [w, h, mode] = pendingResolution;
           pendingResolution = null;
           try { setResolution(w, h, mode); log('resolution', { width: w, height: h, fullscreen: mode === 1 }); } catch (e) { fail('resolution', e); }
         }
+      },
+      onLeave() {
+        for (const f of afterUiUpdate) { try { f(); } catch (e) { fail('tick', e); } }
       },
     });
   } else {
@@ -1172,8 +1408,266 @@ function keepWindow() {
   log('window', { keepMaximized: true });
 }
 
+// ---------- pictures with Japanese drawn in them (option) ----------
+// Menu buttons, tabs, badges: the Japanese is part of the picture (a sprite in one of the game's atlases),
+// so no text hook sees it. The host sends English versions of those pictures, each the whole sprite (its
+// rect, same size) as raw RGBA32 pixels, rows from the bottom up (a texture's own order; the game's code
+// has no PNG decoder left in it): {type:'pictures', items:[{name, w, h, size}, ...]} with the pixels one
+// after the other as the message's data. A UI Image showing one of those sprites (by the sprite's name) is given an
+// English sprite instead, made the first time it is needed (on the main thread, where the game enables
+// the image or sets its sprite) with the original's pivot, pixels per unit and border, and kept for the
+// session (never unloaded with unused assets). Nothing in the game's files changes.
+// A picture can be wider (or taller) than the game's sprite where the English needs more room than the
+// Japanese (a 2-letter tab name): {mw, mh} is then the game sprite's size (what it is recognised by), {w, h}
+// the picture's, and the Image showing it is resized to it (Image.SetNativeSize, around its pivot) - only an
+// Image drawn at its sprite's own size (else the picture would be stretched: it keeps the Japanese).
+const pics = new Map();          // sprite name -> {name, raw: ArrayBuffer, w, h, mw, mh, wide, sprite: our Sprite* | null, failed}
+const picSeen = new Map();       // a Sprite* we have seen (managed/native pointers) -> its entry, or null
+const ourSprites = new Set();    // our Sprite*s (strings): never looked up again
+const picStats = { swapped: 0, made: 0, failed: 0, errors: 0 };
+let P = null;                    // the Unity functions it needs, bound with the hooks (null: not available)
+let picturesOff = false;         // switched off after repeated errors (the text translation carries on)
+let picturesSweep = false;       // pictures arrived: look over the Images already shown, on the next tick
+
+// A picture problem never stops the translation: its own error count, and only the pictures switch off.
+function picFail(e) {
+  picStats.errors++;
+  if (picStats.errors <= 5) log('error', { where: 'pictures', message: String(e && e.stack || e) });
+  if (picStats.errors >= 20 && !picturesOff) { picturesOff = true; log('pictures-off', { reason: 'too many errors' }); }
+}
+
+function bindPictures(core, ugui) {
+  const img = findClass(ugui, 'UnityEngine.UI', 'Image');
+  const spr = findClass(core, 'UnityEngine', 'Sprite');
+  const uobj = findClass(core, 'UnityEngine', 'Object');
+  const tex = findClass(core, 'UnityEngine', 'Texture');
+  const t2d = findClass(core, 'UnityEngine', 'Texture2D');
+  const objectNew = Module.findExportByName(ga.name, 'il2cpp_object_new');
+  const miss = [['Image', img], ['Sprite', spr], ['Object', uobj], ['Texture', tex], ['Texture2D', t2d],
+                ['il2cpp_object_new', objectNew]]
+    .filter((x) => x[1] === null).map((x) => x[0]);
+  if (miss.length) { log('hook-missing', { label: 'pictures: ' + miss.join(', ') }); return null; }
+  const nfm = (klass, name, params, ret, args) => {
+    const mi = findMethod(klass, name, params);
+    if (mi === null) return null;
+    const f = new NativeFunction(codePtr(mi), ret, args);
+    return (...a) => f(...a, mi);
+  };
+  const R4 = ['float', 'float', 'float', 'float'];
+  const B = {
+    setSpriteMi: findMethod(img, 'set_sprite', ['UnityEngine.Sprite']),
+    setOverrideMi: findMethod(img, 'set_overrideSprite', ['UnityEngine.Sprite']),
+    enableMi: findMethod(img, 'OnEnable', []),
+    spriteField: fieldOffset(img, 'm_Sprite'),
+    setSprite: nfm(img, 'set_sprite', ['UnityEngine.Sprite'], 'void', ['pointer', 'pointer', 'pointer']),
+    name: nfm(uobj, 'get_name', [], 'pointer', ['pointer', 'pointer']),
+    hideFlags: nfm(uobj, 'set_hideFlags', ['UnityEngine.HideFlags'], 'void', ['pointer', 'int', 'pointer']),
+    setName: nfm(uobj, 'set_name', ['System.String'], 'void', ['pointer', 'pointer', 'pointer']),
+    findAll: nfm(uobj, 'FindObjectsByType', ['System.Type', 'UnityEngine.FindObjectsSortMode'], 'pointer',
+                 ['pointer', 'int', 'pointer']),
+    rect: nfm(spr, 'get_rect', [], R4, ['pointer', 'pointer']),
+    pivot: nfm(spr, 'get_pivot', [], ['float', 'float'], ['pointer', 'pointer']),
+    ppu: nfm(spr, 'get_pixelsPerUnit', [], 'float', ['pointer', 'pointer']),
+    border: nfm(spr, 'get_border', [], R4, ['pointer', 'pointer']),
+    create: nfm(spr, 'Create', ['UnityEngine.Texture2D', 'UnityEngine.Rect', 'UnityEngine.Vector2', 'System.Single',
+                                'System.UInt32', 'UnityEngine.SpriteMeshType', 'UnityEngine.Vector4'],
+                'pointer', ['pointer', R4, ['float', 'float'], 'float', 'uint32', 'int', R4, 'pointer']),
+    texCtor: nfm(t2d, '.ctor', ['System.Int32', 'System.Int32', 'UnityEngine.TextureFormat', 'System.Boolean'],
+                 'void', ['pointer', 'int', 'int', 'int', 'uint8', 'pointer']),
+    width: nfm(tex, 'get_width', [], 'int', ['pointer', 'pointer']),
+    height: nfm(tex, 'get_height', [], 'int', ['pointer', 'pointer']),
+    wrap: nfm(tex, 'set_wrapMode', ['UnityEngine.TextureWrapMode'], 'void', ['pointer', 'int', 'pointer']),
+    loadRaw: nfm(t2d, 'LoadRawTextureData', ['System.IntPtr', 'System.Int32'], 'void', ['pointer', 'pointer', 'int', 'pointer']),
+    apply: nfm(t2d, 'Apply', ['System.Boolean', 'System.Boolean'], 'void', ['pointer', 'uint8', 'uint8', 'pointer']),
+    objectNew: new NativeFunction(objectNew, 'pointer', ['pointer']),
+    t2d: t2d, imageType: api.type_get_object(api.class_get_type(img)),
+  };
+  const missing = Object.keys(B).filter((k) => B[k] === null || B[k] === -1);
+  if (missing.length) { log('hook-missing', { label: 'pictures: ' + missing.join(', ') }); return null; }
+  // only for the wider pictures (without these, those keep the Japanese; the rest still change)
+  const graphic = findClass(ugui, 'UnityEngine.UI', 'Graphic');
+  const rtk = findClass(core, 'UnityEngine', 'RectTransform');
+  const R = {
+    rectTransform: graphic && nfm(graphic, 'get_rectTransform', [], 'pointer', ['pointer', 'pointer']),
+    sizeDelta: rtk && nfm(rtk, 'get_sizeDelta', [], ['float', 'float'], ['pointer', 'pointer']),
+    setNative: nfm(img, 'SetNativeSize', [], 'void', ['pointer', 'pointer']),
+  };
+  const rmiss = Object.keys(R).filter((k) => !R[k]);
+  if (rmiss.length) log('hook-missing', { label: 'pictures (wider ones): ' + rmiss.join(', ') });
+  B.resize = rmiss.length ? null : R;
+  return B;
+}
+
+// The entry for the sprite an Image is about to show (null: not one of ours). Looked up once per sprite
+// object, by its name ("(Clone)" dropped: a sprite atlas hands out copies) and only at the same size (two
+// sprites can share a name; a picture whose size matches no sprite of its name is reported once, for
+// players who make their own).
+function picFor(sprite) {
+  if (sprite.isNull() || cachedPtrOffset < 0) return null;
+  const native = sprite.add(cachedPtrOffset).readPointer();
+  if (native.isNull()) return null;                              // destroyed: its name would throw
+  const managed = sprite.toString();
+  if (ourSprites.has(managed)) return null;
+  const key = managed + '/' + native.toString();                 // both: a reused address isn't the same sprite
+  let e = picSeen.get(key);
+  if (e === undefined) {
+    let name = readStr(P.name(sprite));
+    if (name !== null && name.endsWith('(Clone)')) name = name.slice(0, -7);
+    e = null;
+    const c = name !== null ? pics.get(name) : undefined;
+    if (c !== undefined) {
+      const r = P.rect(sprite);
+      if (Math.abs(r[2] - c.mw) <= 0.5 && Math.abs(r[3] - c.mh) <= 0.5) e = c;
+      else if (!c.sizeNoted) {   // once per picture: someone's own picture of the wrong size stays the game's
+        c.sizeNoted = true;
+        log('picture-size', { name: name, game: [r[2], r[3]], ours: [c.w, c.h], match: c.wide ? [c.mw, c.mh] : null });
+      }
+    }
+    if (picSeen.size >= 50000) picSeen.clear();
+    picSeen.set(key, e);
+  }
+  return e === null || e.failed ? null : e;
+}
+
+function makePicture(e, orig) {
+  const r = P.rect(orig), pv = P.pivot(orig), bd = P.border(orig), ppu = P.ppu(orig);
+  // Every size is checked before the game's code sees it: a managed exception thrown in here would
+  // unwind through the hook and take the game down.
+  const w = e.w, h = e.h, n = w * h * 4;
+  if (e.raw.byteLength !== n) throw new Error(`${e.raw.byteLength} bytes for ${w}x${h}`);
+  const t = P.objectNew(P.t2d);
+  P.texCtor(t, w, h, 4 /* RGBA32 */, 0 /* no mipmaps */);
+  if (P.width(t) !== w || P.height(t) !== h) throw new Error('texture not created');
+  const buf = Memory.alloc(n);                                   // copied by the game: freed with `buf`
+  buf.writeByteArray(e.raw);
+  P.loadRaw(t, buf, n);
+  P.apply(t, 0, 0);   // to the graphics card; kept readable, as a button hit-tested on its picture's alpha needs
+  P.wrap(t, 1 /* Clamp */);
+  const s = P.create(t, [0, 0, w, h], [pv[0] / r[2], pv[1] / r[3]], ppu, 0, 0 /* FullRect */, bd);
+  if (s.isNull()) throw new Error('Sprite.Create failed');
+  const nm = P.name(orig);                     // the original's name: code that goes by names still finds it
+  P.setName(s, nm); P.setName(t, nm);
+  P.hideFlags(t, 32); P.hideFlags(s, 32);                           // DontUnloadUnusedAsset
+  api.gchandle_new(t, 0); api.gchandle_new(s, 0);
+  ourSprites.add(s.toString());
+  e.sprite = s;
+  e.raw = null;
+  picStats.made++;
+  return s;
+}
+
+// A wider picture goes only on an Image drawn at the game sprite's own size (or already widened to ours).
+function wideFits(e, img) {
+  if (!e.wide) return true;
+  if (P.resize === null || img.isNull()) return false;
+  const rt = P.resize.rectTransform(img);
+  if (rt.isNull()) return false;
+  const sd = P.resize.sizeDelta(rt);
+  const at = (w, h) => Math.abs(sd[0] - w) <= 0.5 && Math.abs(sd[1] - h) <= 0.5;
+  return at(e.mw, e.mh) || at(e.w, e.h);
+}
+
+// the English entry (its sprite made) for `sprite` shown by the Image `img`, or null
+function pictureFor(sprite, img) {
+  if (pics.size === 0 || !enabled || picturesOff) return null;
+  const e = picFor(sprite);
+  if (e === null || !wideFits(e, img)) return null;
+  if (e.sprite === null) {
+    try { makePicture(e, sprite); } catch (err) {
+      e.failed = true; picStats.failed++;
+      log('picture-failed', { name: e.name, message: String(err && err.message || err) });
+      return null;
+    }
+  }
+  return e;
+}
+
+// `img` now shows e's sprite: a wider picture resizes the Image to it
+function picShown(e, img) {
+  picStats.swapped++;
+  if (e.wide) P.resize.setNative(img);
+}
+
+// The Images already shown when the pictures arrived (the translator attached to a running game): the
+// rest change as they are shown. Main thread only (the tick).
+function sweepPictures() {
+  if (P === null || pics.size === 0 || !enabled || picturesOff) return;
+  const arr = P.findAll(P.imageType, 0 /* FindObjectsSortMode.None */);
+  if (arr.isNull()) return;
+  const h = api.gchandle_new(arr, 0);          // kept while it is read: the calls below can collect
+  let n = 0;
+  try {
+    const count = arr.add(3 * Process.pointerSize).readU64().toNumber();      // Il2CppArray max_length
+    for (let i = 0; i < count; i++) {
+      const img = arr.add((4 + i) * Process.pointerSize).readPointer();
+      if (img.isNull()) continue;
+      const e = pictureFor(img.add(P.spriteField).readPointer(), img);
+      if (e !== null) { P.setSprite(img, e.sprite); picShown(e, img); n++; }
+    }
+  } finally { api.gchandle_free(h); }
+  if (n) log('pictures-shown', { count: n });
+}
+
+function hookPictures(core, ugui) {
+  try { P = bindPictures(core, ugui); } catch (e) { P = null; log('error', { where: 'pictures-bind', message: String(e && e.stack || e) }); }
+  if (P === null) { log('hook-missing', { label: 'pictures (the English versions of menu pictures)' }); return; }
+  // the game sets a sprite: ours goes in instead; a wider one resizes the Image once the sprite is set
+  const swapArg = {
+    onEnter(args) {
+      try {
+        const e = pictureFor(args[1], args[0]);
+        if (e !== null) { args[1] = e.sprite; if (e.wide) { this.picImg = args[0]; this.picE = e; } else picStats.swapped++; }
+      } catch (err) { picFail(err); }
+    },
+    onLeave() {
+      if (this.picE === undefined) return;
+      try { picShown(this.picE, this.picImg); } catch (err) { picFail(err); }
+    },
+  };
+  attachOnce(P.setSpriteMi, 'Image.set_sprite (pictures)', swapArg);
+  attachOnce(P.setOverrideMi, 'Image.set_overrideSprite (pictures)', swapArg);   // button state pictures
+  attachOnce(P.enableMi, 'Image.OnEnable (pictures)', {
+    onEnter(args) {
+      try {
+        const e = pictureFor(args[0].add(P.spriteField).readPointer(), args[0]);
+        if (e !== null) { P.setSprite(args[0], e.sprite); picShown(e, args[0]); }
+      } catch (err) { picFail(err); }
+    },
+  });
+}
+
+function addPictures(items, data) {
+  if (!data || !Array.isArray(items)) return;
+  let at = 0, bad = 0;
+  for (const it of items) {
+    const size = it.size | 0;
+    if (size <= 0 || at + size > data.byteLength) break;
+    const w = it.w | 0, h = it.h | 0;
+    const mw = (it.mw | 0) || w, mh = (it.mh | 0) || h;      // the game sprite's size (a wider picture)
+    const raw = data.slice(at, at + size);
+    at += size;
+    if (w <= 0 || h <= 0 || w * h * 4 !== size || mw <= 0 || mh <= 0) { bad++; continue; }
+    pics.set(it.name, { name: it.name, raw: raw, w: w, h: h, mw: mw, mh: mh, wide: mw !== w || mh !== h,
+                        sprite: null, failed: false });
+  }
+  picSeen.clear();
+  picturesSweep = pics.size > 0;
+  log('pictures', { count: pics.size, unreadable: bad });
+}
+
+// The host takes pictures back: {type:'pictures-drop', names:[...]}, e.g. an event's card whose game file got a
+// new version (the next event's art under the same sprite name). From then on the game's own picture shows: the
+// game sets it again when it builds that screen. Our sprite already made stays alive (never on screen again).
+function dropPictures(names) {
+  if (!Array.isArray(names)) return;
+  let n = 0;
+  for (const nm of names) if (pics.delete(String(nm))) n++;
+  picSeen.clear();
+  log('pictures-dropped', { count: n, left: pics.size });
+}
+
 // ---------- host messages ----------
-function onMessage(msg) {
+function onMessage(msg, data) {
   try {
     if (msg.type === 'dict') {
       for (const [s, t] of msg.entries) addEntry(s, t);
@@ -1198,6 +1692,10 @@ function onMessage(msg) {
       if (w >= 320 && h >= 180 && w <= 16384 && h <= 16384) pendingResolution = [w, h, mode];
     } else if (msg.type === 'window') {
       if (WINDOWS && msg.hwnd) { gameWindow = ptr(msg.hwnd); keepWindow(); }
+    } else if (msg.type === 'pictures') {
+      addPictures(msg.items, data);
+    } else if (msg.type === 'pictures-drop') {
+      dropPictures(msg.names);
     } else if (msg.type === 'disable') {
       disable('requested by launcher');
     }
@@ -1206,7 +1704,7 @@ function onMessage(msg) {
 }
 recv(onMessage);
 
-setInterval(() => log('stats', { hit: stats.hit, miss: stats.miss, applied: stats.applied, errors: stats.errors, fitted: stats.fitted, revealed: stats.revealed, story: stats.story, named: named.length, dict: dict.size, waiting: waiting.size }), 2000);
+setInterval(() => log('stats', { hit: stats.hit, miss: stats.miss, applied: stats.applied, errors: stats.errors, fitted: stats.fitted, revealed: stats.revealed, story: stats.story, refitShown: stats.refitShown, refitLate: stats.refitLate, named: named.length, dict: dict.size, waiting: waiting.size, pictures: pics.size, picturesSwapped: picStats.swapped, picturesMade: picStats.made, picturesFailed: picStats.failed, pictureErrors: picStats.errors }), 2000);
 
 // ---------- bootstrap ----------
 let installed = false;

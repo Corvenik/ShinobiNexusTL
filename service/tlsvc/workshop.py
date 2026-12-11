@@ -266,8 +266,9 @@ class Workshop:
                 continue
             if low and low not in ln.source.lower() and low not in ln.text.lower():
                 continue
-            if term is not None and not (ln.source.strip() == term.ja if term.kind == "label"
-                                         else term in self.gl.matches(ln.source, kind_of(ln))):
+            if term is not None and not (
+                    (ln.source.strip() == term.ja or term in (self.gl.label_parts(ln.source) or ()))
+                    if term.kind == "label" else term in self.gl.matches(ln.source, kind_of(ln))):
                 continue
             if disagree and not (ln.warnings and ln.kind in ("machine", "redone")):
                 continue

@@ -33,6 +33,9 @@ SETTINGS = DATA / "settings.json"
 VALIDATED = DATA / "validated_builds.json"
 BUILD_CACHE = DATA / "build_cache.json"
 EXPORT_DIR = DATA / "export"
+# English versions of the game's pictures with Japanese drawn in them, per language (pictures.py): the
+# `pictures` folder of the installation, where anyone can put their own; from source: data\pictures.
+PICTURES = (Path(sys.executable).resolve().parent / "pictures") if FROZEN else DATA / "pictures"
 EXPORT = EXPORT_DIR / "en" / "Text" / "tm_export.txt"
 AGENT = PACKAGE / "agent" / "hook.js"
 MODEL_CATALOG = PACKAGE / "models.json"
