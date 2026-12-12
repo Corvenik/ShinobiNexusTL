@@ -49,6 +49,7 @@ DEFAULTS = {
     "pictures": False,               # show English versions of menu pictures (pictures.py); text in pictures
                                      # (ocr) is off meanwhile, and "ocr_before_pictures" remembers it
     "resizable_window": False,       # let the player resize the game window (window.py)
+    "fps60": False,                  # draw the game at 60 frames a second (the game asks for 30; hook.js)
     "close_with_game": True,
     "allow_new_engine": False,       # hook a Unity/IL2CPP version never validated before
 }
@@ -247,6 +248,15 @@ class Controller:
                                             ", kept maximized" if kept else ""))
                     elif kind == "window":
                         self.emit("log", "Game window: maximizes like any window")
+                    elif kind == "fps":
+                        if p.get("target"):
+                            hz, vs = p.get("monitorHz") or 0, p.get("vSync") or 0
+                            self.emit("log", f"Frame rate: {p['target']} fps"
+                                             + (f" (VSync on the {hz} Hz monitor)" if vs else
+                                                f" (frame cap; the monitor runs at {hz} Hz)" if hz else "")
+                                             + f"; the game still counts its own {p.get('game')} fps steps")
+                        else:
+                            self.emit("log", f"Frame rate: back to the game's own {p.get('game')} fps")
                     elif kind == "detached":
                         self.emit("log", f"hook detached: {p.get('reason')}")
                     elif kind == "pictures":
@@ -393,9 +403,17 @@ class Controller:
         if self._web_port:   # games we attach to: set before their web browser starts
             config["webviewArgs"] = webview.browser_args(self._web_port)
         hook.post(config)
+        self.apply_fps(hook)
         self._sent_pictures, self._guarded = set(), {}      # a new hook: it has none yet
         self.apply_pictures(hook)
         hook.send_dictionary(pairs)
+
+    def apply_fps(self, hook=None):
+        """60 frames a second on or off (at the start of a session, and at once while the game runs). Off, a hook
+        that never had it on does nothing; one that had it gives the game its own frame rate back."""
+        hook = hook or self.live_hook
+        if hook:
+            hook.post({"type": "fps", "target": 60 if self.settings.get("fps60", False) else 0})
 
     def apply_pictures(self, hook=None, only=None):
         """Give the hook the English pictures if they're switched on (at the start of a session, and while

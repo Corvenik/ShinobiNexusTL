@@ -928,6 +928,11 @@ class Window(QMainWindow):
         self.resize_cb.setChecked(bool(self.s.get("resizable_window", False)))
         self.resize_cb.toggled.connect(lambda v: self.set_setting("resizable_window", bool(v)))
         lay.addWidget(self.resize_cb)
+        self.fps_cb = QCheckBox("Run the game at 60 fps (it runs at 30 by itself; skills, movies and battle speed "
+                                "keep their timing)")
+        self.fps_cb.setChecked(bool(self.s.get("fps60", False)))
+        self.fps_cb.toggled.connect(lambda v: self.set_setting("fps60", bool(v), self.ctl.apply_fps))
+        lay.addWidget(self.fps_cb)
         self.refresh_launch()
         return w
 
