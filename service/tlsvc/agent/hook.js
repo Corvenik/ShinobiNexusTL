@@ -8,7 +8,8 @@
 //                 {type:'resolution', width, height, mode?:'fullscreen'}: the player resized, maximized
 //                 or full-screened the window (option)
 //                 {type:'window', hwnd}: the game's window, which the player may maximize (option)
-//                 {type:'fps', target: 60 | 0}: draw at 60 frames a second, or the game's own again (option)
+//                 {type:'fps', target: 'monitor' | 60 | 0}: draw a frame on every refresh of the monitor
+//                 (VSync), or 60 frames a second, or at the game's own frame rate again (option)
 // agent -> host : {kind:'ready'|'hooked'|'hook-missing'|'miss'|'stats'|'error'|'disabled', ...}
 //
 // Android (the Google Play version, run inside the launcher app): there is no host. The launcher loads
@@ -41,8 +42,9 @@ let fitEnabled = true;
 let setResolution = null;        // UnityEngine.Screen.SetResolution(int, int, FullScreenMode)
 let pendingResolution = null;    // [width, height, FullScreenMode], applied on the main thread
 let gameWindow = null;           // the game's window (HWND), once the launcher lets the player maximize it
-// 60 fps (option): wanted/applied rate (0 = the game's own), the game's own frame rate and VSync (what it asked for)
-const fps = { want: 0, applied: 0, on: false, mine: false, gameFps: -1, gameVs: -1, vs: 0, core: null, f: null };
+// frame rate (option): wanted/applied (0 = the game's own, -1 = the monitor's refresh rate, else frames a second),
+// the engine's frame cap and VSync while it's on, the game's own frame rate and VSync (what it asked for)
+const fps = { want: 0, applied: 0, on: false, mine: false, gameFps: -1, gameVs: -1, rate: 0, vs: 0, core: null, f: null };
 const fitters = {};              // kind -> function(obj, source): make a translated text fit its box
 let ga = null, api = null, cachedPtrOffset = -1;
 const kinds = {};                // kind -> {get: NativeFunction, getMi, set: NativeFunction, setMi, unityObject}
@@ -1338,7 +1340,7 @@ function installHooks() {
       setResolution = (w, h, mode) => f(w, h, mode, srMi);
     }
   } catch (e) { setResolution = null; }
-  fps.core = core;                 // 60 fps (optional): its hooks are made the first time it is switched on
+  fps.core = core;                 // frame rate (option): its hooks are made the first time it is switched on
 
   // Main-thread tick: apply translations that arrived since the last frame (and a new window size).
   const tick = findMethod(findClass(ugui, 'UnityEngine.UI', 'CanvasUpdateRegistry'), 'PerformUpdate', []);
@@ -1415,16 +1417,20 @@ function keepWindow() {
   log('window', { keepMaximized: true });
 }
 
-// ---------- 60 frames a second (option) ----------
+// ---------- frame rate (option) ----------
 // The game asks the engine for 30 (Neon.GraphicOption: 30, with VSync on a monitor whose refresh rate is a
 // multiple of 30, else the engine's frame cap). Its skill data counts in 30-fps frames (hit timings, multi-hit
 // spacing, skill movies' frames, cloth animation frames), turned into seconds with the frame rate it reads back
-// from the engine: the game's own frame-rate setter (never called by the game) would halve all of those. So the
-// engine is asked for 60 while every read of the frame rate and of VSync still answers what the game asked for:
-// the game's own maths stays as it is (checked in game: skills, multi-hits, movies, 1x/2x battle speed), only
-// the drawing happens twice as often. VSync on a 60/120/180/240 Hz monitor (every 1st/2nd/3rd/4th refresh),
-// else off with the engine's frame cap, as the game itself does. Switched off, the game's own values come back.
-// Nothing is hooked until the player first switches it on. (State: `fps`, at the top.)
+// from the engine: the game's own frame-rate setter (never called by the game) would change all of those. So the
+// engine gets another frame rate while every read of the frame rate and of VSync still answers what the game
+// asked for: the game's own maths stays as it is (checked in game at 60: skills, multi-hits, movies, 1x/2x
+// battle speed), only the drawing happens more often.
+// 'monitor' (what the launcher sends): VSync on every refresh, so 144 frames a second on a 144 Hz monitor; the
+// frame cap, unused while VSync is on, at the monitor's rate in case something switches VSync off.
+// A number: that many frames a second, with VSync when the monitor's rate is a multiple of it (every 1st/2nd/
+// 3rd/4th refresh), else off with the engine's frame cap, as the game itself does.
+// Switched off, the game's own values come back. Nothing is hooked until the player first switches it on.
+// (State: `fps`, at the top.)
 function fpsCalls() {
   if (fps.f !== null) return fps.f;
   const app = findClass(fps.core, 'UnityEngine', 'Application');
@@ -1456,20 +1462,20 @@ function fpsCalls() {
   }
   // The game's own calls: remember what it asks for, the engine gets ours; its reads get its own values back.
   const hooked = [
-    attachOnce(m.setFps, 'Application.set_targetFrameRate (60 fps)', { onEnter(a) {
+    attachOnce(m.setFps, 'Application.set_targetFrameRate (frame rate)', { onEnter(a) {
       if (fps.mine) return;
       fps.gameFps = a[0].toInt32();
-      if (fps.on) a[0] = ptr(fps.applied);
+      if (fps.on) a[0] = ptr(fps.rate);
     } }),
-    attachOnce(m.setVs, 'QualitySettings.set_vSyncCount (60 fps)', { onEnter(a) {
+    attachOnce(m.setVs, 'QualitySettings.set_vSyncCount (frame rate)', { onEnter(a) {
       if (fps.mine) return;
       fps.gameVs = a[0].toInt32();
       if (fps.on) a[0] = ptr(fps.vs);
     } }),
-    attachOnce(m.getFps, 'Application.get_targetFrameRate (60 fps)', { onLeave(rv) {
+    attachOnce(m.getFps, 'Application.get_targetFrameRate (frame rate)', { onLeave(rv) {
       if (fps.on && !fps.mine && fps.gameFps > 0) rv.replace(ptr(fps.gameFps));
     } }),
-    attachOnce(m.getVs, 'QualitySettings.get_vSyncCount (60 fps)', { onLeave(rv) {
+    attachOnce(m.getVs, 'QualitySettings.get_vSyncCount (frame rate)', { onLeave(rv) {
       if (fps.on && !fps.mine && fps.gameVs >= 0) rv.replace(ptr(fps.gameVs));
     } }),
   ];
@@ -1485,14 +1491,21 @@ function fpsCalls() {
 // main thread (the tick)
 function applyFps() {
   const f = fpsCalls();
-  if (fps.want > 0) {
+  if (fps.want !== 0) {
     if (!fps.on) [fps.gameFps, fps.gameVs] = f.read();
     const hz = f.hz();
-    fps.vs = hz > 0 && hz % fps.want === 0 && hz / fps.want <= 4 ? hz / fps.want : 0;
+    if (fps.want < 0) {              // the monitor's refresh rate
+      fps.vs = 1;
+      fps.rate = hz > 0 ? hz : 60;
+    } else {
+      fps.vs = hz > 0 && hz % fps.want === 0 && hz / fps.want <= 4 ? hz / fps.want : 0;
+      fps.rate = fps.want;
+    }
     fps.on = true;
     fps.applied = fps.want;
-    f.set(fps.applied, fps.vs);
-    log('fps', { target: fps.applied, vSync: fps.vs, monitorHz: hz, game: fps.gameFps, gameVSync: fps.gameVs });
+    f.set(fps.rate, fps.vs);
+    log('fps', { target: fps.want < 0 ? 'monitor' : fps.rate, vSync: fps.vs, cap: fps.rate, monitorHz: hz,
+                 game: fps.gameFps, gameVSync: fps.gameVs });
   } else {
     fps.on = false;
     fps.applied = 0;
@@ -1832,8 +1845,8 @@ function onMessage(msg, data) {
     } else if (msg.type === 'window') {
       if (WINDOWS && msg.hwnd) { gameWindow = ptr(msg.hwnd); keepWindow(); }
     } else if (msg.type === 'fps') {
-      const t = msg.target | 0;
-      fps.want = t >= 30 && t <= 240 ? t : 0;
+      const t = msg.target === 'monitor' ? -1 : msg.target | 0;
+      fps.want = t === -1 || (t >= 30 && t <= 240) ? t : 0;
     } else if (msg.type === 'pictures') {
       addPictures(msg.items, data);
     } else if (msg.type === 'pictures-drop') {

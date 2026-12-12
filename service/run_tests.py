@@ -2536,5 +2536,35 @@ class Publish(unittest.TestCase):
                                ("POST", "/repos/me/repo/releases/7/assets", "index.json")])
 
 
+class FrameRateSetting(unittest.TestCase):
+    """1.6.1: the 60 fps option became the monitor's refresh rate (VSync); a 1.6.0 tick carries over."""
+
+    def test_old_setting_carries_over(self):
+        import json
+        from tlsvc import launcher
+        with tempfile.TemporaryDirectory() as d:
+            old = launcher.SETTINGS
+            launcher.SETTINGS = Path(d) / "settings.json"
+            try:
+                self.assertFalse(launcher.load_settings()["fps_monitor"])            # no file yet: off
+                for saved, want in (({"fps60": True}, True), ({"fps60": False}, False),
+                                    ({"fps60": False, "fps_monitor": True}, True), ({"fps_monitor": True}, True)):
+                    launcher.SETTINGS.write_text(json.dumps(saved), encoding="utf-8")
+                    s = launcher.load_settings()
+                    self.assertEqual(s["fps_monitor"], want, saved)
+                    self.assertNotIn("fps60", s)
+            finally:
+                launcher.SETTINGS = old
+
+    def test_what_the_hook_gets(self):
+        from types import SimpleNamespace
+        from tlsvc.launcher import Controller
+        sent = []
+        hook = SimpleNamespace(post=sent.append)
+        for on in (True, False):
+            Controller.apply_fps(SimpleNamespace(settings={"fps_monitor": on}, live_hook=hook))
+        self.assertEqual(sent, [{"type": "fps", "target": "monitor"}, {"type": "fps", "target": 0}])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

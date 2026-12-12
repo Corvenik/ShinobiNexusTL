@@ -49,7 +49,8 @@ DEFAULTS = {
     "pictures": False,               # show English versions of menu pictures (pictures.py); text in pictures
                                      # (ocr) is off meanwhile, and "ocr_before_pictures" remembers it
     "resizable_window": False,       # let the player resize the game window (window.py)
-    "fps60": False,                  # draw the game at 60 frames a second (the game asks for 30; hook.js)
+    "fps_monitor": False,            # draw the game at the monitor's refresh rate, VSync (the game asks for 30;
+                                     # hook.js). 1.6.0's "fps60" (60 frames a second) carries over to it
     "close_with_game": True,
     "allow_new_engine": False,       # hook a Unity/IL2CPP version never validated before
 }
@@ -58,7 +59,10 @@ DEFAULTS = {
 def load_settings():
     s = dict(DEFAULTS)
     try:
-        s.update(json.loads(SETTINGS.read_text(encoding="utf-8-sig")))
+        saved = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
+        if isinstance(saved, dict) and "fps60" in saved:
+            saved.setdefault("fps_monitor", bool(saved.pop("fps60")))
+        s.update(saved)
     except (OSError, ValueError):
         pass
     return s
@@ -249,7 +253,12 @@ class Controller:
                     elif kind == "window":
                         self.emit("log", "Game window: maximizes like any window")
                     elif kind == "fps":
-                        if p.get("target"):
+                        if p.get("target") == "monitor":
+                            hz = p.get("monitorHz") or 0
+                            self.emit("log", "Frame rate: the monitor's refresh rate"
+                                             + (f", {hz} fps on this {hz} Hz monitor" if hz else "")
+                                             + f" (VSync); the game still counts its own {p.get('game')} fps steps")
+                        elif p.get("target"):
                             hz, vs = p.get("monitorHz") or 0, p.get("vSync") or 0
                             self.emit("log", f"Frame rate: {p['target']} fps"
                                              + (f" (VSync on the {hz} Hz monitor)" if vs else
@@ -409,11 +418,12 @@ class Controller:
         hook.send_dictionary(pairs)
 
     def apply_fps(self, hook=None):
-        """60 frames a second on or off (at the start of a session, and at once while the game runs). Off, a hook
-        that never had it on does nothing; one that had it gives the game its own frame rate back."""
+        """The monitor's refresh rate (VSync) on or off (at the start of a session, and at once while the game
+        runs). Off, a hook that never had it on does nothing; one that had it gives the game its own frame rate
+        back."""
         hook = hook or self.live_hook
         if hook:
-            hook.post({"type": "fps", "target": 60 if self.settings.get("fps60", False) else 0})
+            hook.post({"type": "fps", "target": "monitor" if self.settings.get("fps_monitor", False) else 0})
 
     def apply_pictures(self, hook=None, only=None):
         """Give the hook the English pictures if they're switched on (at the start of a session, and while

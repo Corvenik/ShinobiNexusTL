@@ -928,11 +928,13 @@ class Window(QMainWindow):
         self.resize_cb.setChecked(bool(self.s.get("resizable_window", False)))
         self.resize_cb.toggled.connect(lambda v: self.set_setting("resizable_window", bool(v)))
         lay.addWidget(self.resize_cb)
-        self.fps_cb = QCheckBox("Run the game at 60 fps (it runs at 30 by itself; skills, movies and battle speed "
-                                "keep their timing)")
-        self.fps_cb.setChecked(bool(self.s.get("fps60", False)))
-        self.fps_cb.toggled.connect(lambda v: self.set_setting("fps60", bool(v), self.ctl.apply_fps))
+        self.fps_cb = QCheckBox("Run the game at the monitor's refresh rate (VSync)")
+        self.fps_cb.setChecked(bool(self.s.get("fps_monitor", False)))
+        self.fps_cb.toggled.connect(lambda v: self.set_setting("fps_monitor", bool(v), self.ctl.apply_fps))
         lay.addWidget(self.fps_cb)
+        lay.addWidget(muted("144 frames a second on a 144 Hz monitor, 60 on a 60 Hz one; the game runs at 30 by "
+                            "itself. Skills, movies and battle speed keep their timing. Your graphics card draws "
+                            "more frames, so it works harder."))
         self.refresh_launch()
         return w
 
