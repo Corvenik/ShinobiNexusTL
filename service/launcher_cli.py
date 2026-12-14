@@ -1,6 +1,7 @@
 """Headless launcher (testing and automation). Same Controller as the GUI.
 
-  python -I launcher_cli.py --play [--mode dmm|direct] [--model KEY]
+  python -I launcher_cli.py --play [--mode dmm|dmm-official|custom|direct] [--model KEY]
+  python -I launcher_cli.py --play --mode custom --game-args "-screen-width 1280 -screen-height 720"
   python -I launcher_cli.py --prepare
   python -I launcher_cli.py --play --mode direct --seconds 60 --shots 15 30 55   (test: stops the game after N s)
 """
@@ -25,7 +26,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--play", action="store_true")
     ap.add_argument("--prepare", action="store_true")
-    ap.add_argument("--mode", choices=["dmm", "dmm-official", "direct"])
+    ap.add_argument("--mode", choices=["dmm", "dmm-official", "custom", "direct"])
+    ap.add_argument("--game-args", default="", help="custom mode: parameters for the game's ShinoviNexus.exe")
     ap.add_argument("--model")
     ap.add_argument("--engine", choices=["local", "cloud", "dictionary"])
     ap.add_argument("--lang")
@@ -57,6 +59,8 @@ def main():
     c = Controller(emit)
     if a.mode:
         c.settings["launch_mode"] = a.mode
+    if a.game_args:
+        c.settings["custom_args"] = a.game_args
     if a.model:
         c.settings["model"] = a.model
     if a.engine:

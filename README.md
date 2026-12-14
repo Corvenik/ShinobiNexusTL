@@ -35,6 +35,8 @@ Both use the same ready-made translations (English and Brazilian Portuguese) and
 4. **Choose how the game starts (under Game):**
    - **Fast launch:** uses your DMM login without opening DMM Game Player.
    - **DMM Game Player:** the normal way.
+   - **Custom launch:** starts the game's `ShinoviNexus.exe` directly, without DMM Game Player, with
+     the parameters you type. The game has to accept those parameters.
 5. **Choose your language (under Language).** Optionally, click **Download** next to the ready-made
    translation (English or Brazilian Portuguese). It covers the story, home-screen lines, choices
    and menus, so they show translated from the start. When a better version is published, an

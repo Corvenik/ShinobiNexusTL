@@ -345,6 +345,23 @@ class DmmLaunch(unittest.TestCase):
                 self.assertIn(why, str(cm.exception))
 
 
+class CustomLaunch(unittest.TestCase):
+    """Custom launch: the parameters typed in the app go to the game's own ShinoviNexus.exe."""
+
+    def test_split_args(self):
+        from tlsvc.launcher import DEFAULTS, split_args
+        self.assertEqual(DEFAULTS["custom_args"], "")
+        self.assertEqual(split_args(""), [])
+        self.assertEqual(split_args("   "), [])
+        self.assertEqual(split_args("-screen-width 1280 -screen-height 720"),
+                         ["-screen-width", "1280", "-screen-height", "720"])
+        self.assertEqual(split_args("-a=1   -b=2"), ["-a=1", "-b=2"])
+        self.assertEqual(split_args('"two words" tail'), ["two words", "tail"])
+        self.assertEqual(split_args("-file=\"C:\\My Games\\save.dat\""), ["-file=C:\\My Games\\save.dat"])
+        self.assertEqual(split_args("'single quoted'"), ["single quoted"])
+        self.assertEqual(split_args('-file="unclosed'), ["-file=unclosed"])   # an unclosed quote: the rest is one parameter
+
+
 class HappyEyeballs(unittest.TestCase):
     def test_black_holed_first_address_does_not_stall(self):
         # Real bug (v1.0.1): a VPN-tunneled app's IPv6 SYNs went nowhere, and the model download sat at 0%

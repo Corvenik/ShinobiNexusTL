@@ -5,6 +5,8 @@ Launch modes (settings["launch_mode"]):
   dmm           silent launch with DMM Game Player's saved login (FastLauncher method), falling
                 back to the official DMM launch whenever that isn't possible (default)
   dmm-official  always the official launch through DMM Game Player, then attach
+  custom        the game's own ShinoviNexus.exe, started directly with the parameters typed in
+                settings["custom_args"]; no DMM Game Player
   direct        test copy of the game, no login
 """
 import json
@@ -40,6 +42,7 @@ DEFAULTS = {
     "target_lang": "en",
     "game_dir": "",                  # empty = the folder DMM Game Player installed the game in
     "launch_mode": "dmm",
+    "custom_args": "",               # "custom" mode: the parameters ShinoviNexus.exe runs with
     "direct_exe": str(SANDBOX_EXE),
     "gpu_layers": "auto",            # llama.cpp fits the layers to the GPU's free memory
     "ctx": 8192,
@@ -82,6 +85,29 @@ def game_dir(settings):
         return Path(chosen)
     found = game.dmm_install_dir()
     return found if found and (found / game.EXE).exists() else None
+
+
+def split_args(text):
+    """The parameters typed in the app, split the way a command line is: spaces separate parameters,
+    and one can be wrapped in "..." or '...' to keep the spaces inside it."""
+    args, cur, quote = [], [], None
+    for ch in text or "":
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                cur.append(ch)
+        elif ch in "\"'":
+            quote = ch
+        elif ch.isspace():
+            if cur:
+                args.append("".join(cur))
+                cur = []
+        else:
+            cur.append(ch)
+    if cur:
+        args.append("".join(cur))
+    return args
 
 
 def dictionary_pairs(lang="en"):
@@ -475,6 +501,11 @@ class Controller:
             argv = [str(exe), "-logFile", str(LOGS / "game-direct.log")]
             self.emit("status", "Starting the test copy of the game (no login)...")
             return self._spawn(hook, argv, str(exe.parent), pairs)
+
+        if mode == "custom":
+            argv = [str(gdir / game.EXE)] + split_args(self.settings.get("custom_args", ""))
+            self.emit("status", "Starting the game directly with your parameters...")
+            return self._spawn(hook, argv, str(gdir), pairs)
 
         if mode == "dmm" and not self.test_launch_cmd:
             self.emit("status", "Starting the game with your DMM login...")

@@ -40,6 +40,8 @@ Os apps são em inglês: os nomes de botões e opções aparecem aqui como estã
 4. **Escolha como o jogo abre (em Game):**
    - **Fast launch:** usa o seu login da DMM sem abrir o DMM Game Player.
    - **DMM Game Player:** o jeito normal.
+   - **Custom launch:** abre o `ShinoviNexus.exe` do jogo diretamente, sem o DMM Game Player, com os
+     parâmetros que você digitar. O jogo precisa aceitar esses parâmetros.
 5. **Escolha o idioma (em Language).** Se quiser, clique em **Download** ao lado da tradução pronta
    (inglês ou português do Brasil). Ela cobre a história, as falas da tela inicial, as escolhas e os
    menus, que já aparecem traduzidos desde o começo. Quando sair uma versão melhor, aparece ali um

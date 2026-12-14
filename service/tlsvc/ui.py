@@ -878,6 +878,9 @@ class Window(QMainWindow):
                "Player opens instead. Behind a split-tunnel VPN, add ShinobiNexusTranslator to its tunneled apps.",
         "dmm-official": "DMM Game Player: opens DMM Game Player and starts the game from there, like its own "
                         "Play button. The translator attaches when the game appears.",
+        "custom": "Starts the game's ShinoviNexus.exe directly, with the parameters typed below, without "
+                  "DMM Game Player. The game has to accept those parameters; if it doesn't start, go back "
+                  "to Fast launch.",
     }
 
     def _game_card(self):
@@ -885,11 +888,12 @@ class Window(QMainWindow):
         seg = QHBoxLayout()
         seg.setSpacing(0)
         self.launch_group = QButtonGroup(self)
-        for i, (key, label) in enumerate((("dmm", "Fast launch"), ("dmm-official", "DMM Game Player"))):
+        modes = (("dmm", "Fast launch"), ("dmm-official", "DMM Game Player"), ("custom", "Custom launch"))
+        for i, (key, label) in enumerate(modes):
             b = QPushButton(label)
             b.setObjectName("segment")
             b.setCheckable(True)
-            b.setProperty("pos", "first" if i == 0 else "last")
+            b.setProperty("pos", "first" if i == 0 else "last" if i == len(modes) - 1 else "mid")
             b.setProperty("mode", key)
             self.launch_group.addButton(b)
             seg.addWidget(b)
@@ -899,6 +903,12 @@ class Window(QMainWindow):
         lay.addLayout(seg)
         self.launch_note = muted()
         lay.addWidget(self.launch_note)
+        self.args_label = muted("Parameters passed to ShinoviNexus.exe (spaces separate them, quotes keep spaces):")
+        lay.addWidget(self.args_label)
+        self.args_edit = QLineEdit(self.s.get("custom_args", ""))
+        self.args_edit.setPlaceholderText("-screen-fullscreen 0 -screen-width 1280 -screen-height 720")
+        self.args_edit.editingFinished.connect(self.save_args)
+        lay.addWidget(self.args_edit)
         self.path_label = QLabel()
         self.path_label.setObjectName("mono")
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -942,7 +952,12 @@ class Window(QMainWindow):
         mode = self.s.get("launch_mode", "dmm")
         for b in self.launch_group.buttons():
             b.setChecked(b.property("mode") == mode)
+        self.args_label.setVisible(mode == "custom")
+        self.args_edit.setVisible(mode == "custom")
         self.launch_note.setText(self.LAUNCH_NOTES.get(mode, "Test mode: starts the developer's test copy of the game."))
+
+    def save_args(self):
+        self.set_setting("custom_args", self.args_edit.text())
 
     def choose_game_dir(self):
         start = self.s.get("game_dir") or str(game.dmm_install_dir() or "C:\\")
@@ -1591,6 +1606,7 @@ class Window(QMainWindow):
         self.activateWindow()
 
     def quit_app(self):
+        self.save_args()
         if self.ctl.busy():
             r = QMessageBox.question(self, APP, "Stop translating and quit? The game keeps running, in Japanese.")
             if r != QMessageBox.StandardButton.Yes:
@@ -1610,6 +1626,7 @@ class Window(QMainWindow):
             self.quit_app()
             event.ignore()
             return
+        self.save_args()
         event.accept()
         QApplication.instance().quit()
 
