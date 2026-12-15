@@ -2554,22 +2554,26 @@ class Publish(unittest.TestCase):
 
 
 class FrameRateSetting(unittest.TestCase):
-    """1.6.1: the 60 fps option became the monitor's refresh rate (VSync); a 1.6.0 tick carries over."""
+    """The frame rate choice: the game's own 30, a cap (60/120/165), the monitor's refresh rate (VSync),
+    unlimited. The 1.6.0 "fps60" tick and the 1.6.1 "fps_monitor" tick carry over to it."""
 
-    def test_old_setting_carries_over(self):
+    def test_old_settings_carry_over(self):
         import json
         from tlsvc import launcher
         with tempfile.TemporaryDirectory() as d:
             old = launcher.SETTINGS
             launcher.SETTINGS = Path(d) / "settings.json"
             try:
-                self.assertFalse(launcher.load_settings()["fps_monitor"])            # no file yet: off
-                for saved, want in (({"fps60": True}, True), ({"fps60": False}, False),
-                                    ({"fps60": False, "fps_monitor": True}, True), ({"fps_monitor": True}, True)):
+                self.assertEqual(launcher.load_settings()["fps_limit"], 0)            # no file yet: the game's own
+                for saved, want in (({"fps60": True}, "monitor"), ({"fps60": False}, 0),
+                                    ({"fps60": True, "fps_monitor": False}, 0),       # the later tick wins
+                                    ({"fps_monitor": True}, "monitor"), ({"fps_monitor": False}, 0),
+                                    ({"fps_monitor": True, "fps_limit": 120}, 120)):  # the new setting wins
                     launcher.SETTINGS.write_text(json.dumps(saved), encoding="utf-8")
                     s = launcher.load_settings()
-                    self.assertEqual(s["fps_monitor"], want, saved)
+                    self.assertEqual(s["fps_limit"], want, saved)
                     self.assertNotIn("fps60", s)
+                    self.assertNotIn("fps_monitor", s)
             finally:
                 launcher.SETTINGS = old
 
@@ -2578,9 +2582,10 @@ class FrameRateSetting(unittest.TestCase):
         from tlsvc.launcher import Controller
         sent = []
         hook = SimpleNamespace(post=sent.append)
-        for on in (True, False):
-            Controller.apply_fps(SimpleNamespace(settings={"fps_monitor": on}, live_hook=hook))
-        self.assertEqual(sent, [{"type": "fps", "target": "monitor"}, {"type": "fps", "target": 0}])
+        limits = (0, 60, 120, 165, "monitor", "unlimited")
+        for limit in limits:
+            Controller.apply_fps(SimpleNamespace(settings={"fps_limit": limit}, live_hook=hook))
+        self.assertEqual(sent, [{"type": "fps", "target": t} for t in limits])
 
 
 if __name__ == "__main__":

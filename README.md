@@ -126,12 +126,13 @@ app do what a debugging connection to your PC could.
   window*. You can then drag the border (the window keeps the game's shape), maximize it like any
   window, or press **F11** for borderless full screen, which stays on screen when you Alt+Tab (F11
   again goes back). The game redraws at the new size.
-- **Smoother frame rate:** under **Game**, tick *Run the game at the monitor's refresh rate*. The
-  game runs at 30 by itself, and its skills are timed in 30-fps steps. The app has the engine draw a
-  frame on every refresh of your monitor (VSync: 144 frames a second on a 144 Hz monitor, 60 on a
-  60 Hz one) while the game keeps counting in its own steps, so skills, multi-hit attacks, movies and
-  battle speed keep their timing. It applies at once while you play; untick it to go back to 30.
-  Your graphics card draws more frames: almost 5 times as many at 144 Hz.
+- **Frame rate:** under **Game**, choose how many frames a second the game is drawn at: the game's own
+  30, a cap (60, 120 or 165), the monitor's refresh rate (VSync: 144 on a 144 Hz monitor, 60 on a 60 Hz
+  one), or unlimited. The game's skills are timed in 30-fps steps, but it keeps counting in its own
+  steps at any of these, so skills, multi-hit attacks, movies and battle speed keep their timing. It
+  applies at once while you play. A cap uses VSync when the monitor's refresh rate is a multiple of it,
+  and the cap alone otherwise (as the game does); unlimited has no cap and no VSync — the picture can
+  tear, and your graphics card draws as many frames as it can.
 - **Not translated:** voice.
 
 ## English pictures (PC)

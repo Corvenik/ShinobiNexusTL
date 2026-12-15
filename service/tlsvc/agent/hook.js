@@ -8,8 +8,9 @@
 //                 {type:'resolution', width, height, mode?:'fullscreen'}: the player resized, maximized
 //                 or full-screened the window (option)
 //                 {type:'window', hwnd}: the game's window, which the player may maximize (option)
-//                 {type:'fps', target: 'monitor' | 60 | 0}: draw a frame on every refresh of the monitor
-//                 (VSync), or 60 frames a second, or at the game's own frame rate again (option)
+//                 {type:'fps', target: 'monitor' | 'unlimited' | 60 | 0}: draw a frame on every refresh of
+//                 the monitor (VSync), with no cap and no VSync, 60 frames a second, or at the game's own
+//                 frame rate again (option)
 // agent -> host : {kind:'ready'|'hooked'|'hook-missing'|'miss'|'stats'|'error'|'disabled', ...}
 //
 // Android (the Google Play version, run inside the launcher app): there is no host. The launcher loads
@@ -42,8 +43,9 @@ let fitEnabled = true;
 let setResolution = null;        // UnityEngine.Screen.SetResolution(int, int, FullScreenMode)
 let pendingResolution = null;    // [width, height, FullScreenMode], applied on the main thread
 let gameWindow = null;           // the game's window (HWND), once the launcher lets the player maximize it
-// frame rate (option): wanted/applied (0 = the game's own, -1 = the monitor's refresh rate, else frames a second),
-// the engine's frame cap and VSync while it's on, the game's own frame rate and VSync (what it asked for)
+// frame rate (option): wanted/applied (0 = the game's own, -1 = the monitor's refresh rate, -2 = unlimited,
+// else frames a second), the engine's frame cap and VSync while it's on, the game's own frame rate and VSync
+// (what it asked for)
 const fps = { want: 0, applied: 0, on: false, mine: false, gameFps: -1, gameVs: -1, rate: 0, vs: 0, core: null, f: null };
 const fitters = {};              // kind -> function(obj, source): make a translated text fit its box
 let ga = null, api = null, cachedPtrOffset = -1;
@@ -1429,6 +1431,8 @@ function keepWindow() {
 // frame cap, unused while VSync is on, at the monitor's rate in case something switches VSync off.
 // A number: that many frames a second, with VSync when the monitor's rate is a multiple of it (every 1st/2nd/
 // 3rd/4th refresh), else off with the engine's frame cap, as the game itself does.
+// 'unlimited': no cap and no VSync (the engine's own targetFrameRate -1, its default, with VSync off): as many
+// frames a second as the graphics card draws; the picture can tear.
 // Switched off, the game's own values come back. Nothing is hooked until the player first switches it on.
 // (State: `fps`, at the top.)
 function fpsCalls() {
@@ -1494,7 +1498,10 @@ function applyFps() {
   if (fps.want !== 0) {
     if (!fps.on) [fps.gameFps, fps.gameVs] = f.read();
     const hz = f.hz();
-    if (fps.want < 0) {              // the monitor's refresh rate
+    if (fps.want === -2) {           // unlimited: no cap, no VSync (targetFrameRate -1 is the engine's default)
+      fps.vs = 0;
+      fps.rate = -1;
+    } else if (fps.want < 0) {       // the monitor's refresh rate
       fps.vs = 1;
       fps.rate = hz > 0 ? hz : 60;
     } else {
@@ -1504,7 +1511,8 @@ function applyFps() {
     fps.on = true;
     fps.applied = fps.want;
     f.set(fps.rate, fps.vs);
-    log('fps', { target: fps.want < 0 ? 'monitor' : fps.rate, vSync: fps.vs, cap: fps.rate, monitorHz: hz,
+    log('fps', { target: fps.want === -2 ? 'unlimited' : fps.want < 0 ? 'monitor' : fps.rate,
+                 vSync: fps.vs, cap: fps.rate, monitorHz: hz,
                  game: fps.gameFps, gameVSync: fps.gameVs });
   } else {
     fps.on = false;
@@ -1845,8 +1853,8 @@ function onMessage(msg, data) {
     } else if (msg.type === 'window') {
       if (WINDOWS && msg.hwnd) { gameWindow = ptr(msg.hwnd); keepWindow(); }
     } else if (msg.type === 'fps') {
-      const t = msg.target === 'monitor' ? -1 : msg.target | 0;
-      fps.want = t === -1 || (t >= 30 && t <= 240) ? t : 0;
+      const t = msg.target === 'monitor' ? -1 : msg.target === 'unlimited' ? -2 : msg.target | 0;
+      fps.want = t === -1 || t === -2 || (t >= 30 && t <= 240) ? t : 0;
     } else if (msg.type === 'pictures') {
       addPictures(msg.items, data);
     } else if (msg.type === 'pictures-drop') {

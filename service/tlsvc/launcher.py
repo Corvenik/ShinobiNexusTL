@@ -52,8 +52,10 @@ DEFAULTS = {
     "pictures": False,               # show English versions of menu pictures (pictures.py); text in pictures
                                      # (ocr) is off meanwhile, and "ocr_before_pictures" remembers it
     "resizable_window": False,       # let the player resize the game window (window.py)
-    "fps_monitor": False,            # draw the game at the monitor's refresh rate, VSync (the game asks for 30;
-                                     # hook.js). 1.6.0's "fps60" (60 frames a second) carries over to it
+    "fps_limit": 0,                  # the frame rate the game is drawn at (the game asks for 30; hook.js):
+                                     # 0 = the game's own, 60/120/165 = a cap, "monitor" = the monitor's refresh
+                                     # rate (VSync), "unlimited" = no cap. 1.6.0's "fps60" and 1.6.1's
+                                     # "fps_monitor" carry over to it
     "close_with_game": True,
     "allow_new_engine": False,       # hook a Unity/IL2CPP version never validated before
 }
@@ -63,8 +65,11 @@ def load_settings():
     s = dict(DEFAULTS)
     try:
         saved = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
-        if isinstance(saved, dict) and "fps60" in saved:
-            saved.setdefault("fps_monitor", bool(saved.pop("fps60")))
+        if isinstance(saved, dict):
+            if "fps60" in saved:                       # 1.6.0's 60 fps option
+                saved.setdefault("fps_monitor", bool(saved.pop("fps60")))
+            if "fps_monitor" in saved:                 # 1.6.1's monitor-refresh-rate option
+                saved.setdefault("fps_limit", "monitor" if saved.pop("fps_monitor") else 0)
         s.update(saved)
     except (OSError, ValueError):
         pass
@@ -284,6 +289,9 @@ class Controller:
                             self.emit("log", "Frame rate: the monitor's refresh rate"
                                              + (f", {hz} fps on this {hz} Hz monitor" if hz else "")
                                              + f" (VSync); the game still counts its own {p.get('game')} fps steps")
+                        elif p.get("target") == "unlimited":
+                            self.emit("log", f"Frame rate: unlimited (no cap, no VSync; the picture can tear);"
+                                             f" the game still counts its own {p.get('game')} fps steps")
                         elif p.get("target"):
                             hz, vs = p.get("monitorHz") or 0, p.get("vSync") or 0
                             self.emit("log", f"Frame rate: {p['target']} fps"
@@ -444,12 +452,12 @@ class Controller:
         hook.send_dictionary(pairs)
 
     def apply_fps(self, hook=None):
-        """The monitor's refresh rate (VSync) on or off (at the start of a session, and at once while the game
-        runs). Off, a hook that never had it on does nothing; one that had it gives the game its own frame rate
-        back."""
+        """The frame rate limit (at the start of a session, and at once while the game runs): 0 the game's own,
+        a number a cap, "monitor" the monitor's refresh rate (VSync), "unlimited" no cap and no VSync. 0: a hook
+        that never had a limit on does nothing; one that had it gives the game its own frame rate back."""
         hook = hook or self.live_hook
         if hook:
-            hook.post({"type": "fps", "target": "monitor" if self.settings.get("fps_monitor", False) else 0})
+            hook.post({"type": "fps", "target": self.settings.get("fps_limit", 0)})
 
     def apply_pictures(self, hook=None, only=None):
         """Give the hook the English pictures if they're switched on (at the start of a session, and while

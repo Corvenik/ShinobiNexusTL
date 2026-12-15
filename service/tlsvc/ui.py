@@ -938,13 +938,23 @@ class Window(QMainWindow):
         self.resize_cb.setChecked(bool(self.s.get("resizable_window", False)))
         self.resize_cb.toggled.connect(lambda v: self.set_setting("resizable_window", bool(v)))
         lay.addWidget(self.resize_cb)
-        self.fps_cb = QCheckBox("Run the game at the monitor's refresh rate (VSync)")
-        self.fps_cb.setChecked(bool(self.s.get("fps_monitor", False)))
-        self.fps_cb.toggled.connect(lambda v: self.set_setting("fps_monitor", bool(v), self.ctl.apply_fps))
-        lay.addWidget(self.fps_cb)
-        lay.addWidget(muted("144 frames a second on a 144 Hz monitor, 60 on a 60 Hz one; the game runs at 30 by "
-                            "itself. Skills, movies and battle speed keep their timing. Your graphics card draws "
-                            "more frames, so it works harder."))
+        frow = QHBoxLayout()
+        frow.addWidget(QLabel("Frame rate"))
+        self.fps_combo = QComboBox()
+        for label, value in (("The game's own (30 fps)", 0),
+                             ("60 frames a second", 60),
+                             ("120 frames a second", 120),
+                             ("165 frames a second", 165),
+                             ("The monitor's refresh rate (VSync)", "monitor"),
+                             ("Unlimited (no cap; the picture can tear)", "unlimited")):
+            self.fps_combo.addItem(label, value)
+        self.fps_combo.setCurrentIndex(max(0, self.fps_combo.findData(self.s.get("fps_limit", 0))))
+        frow.addWidget(self.fps_combo)
+        frow.addStretch(1)
+        lay.addLayout(frow)
+        self.fps_note = muted(self.fps_note_text(self.s.get("fps_limit", 0)))
+        lay.addWidget(self.fps_note)
+        self.fps_combo.currentIndexChanged.connect(self.fps_changed)   # connected after the note exists
         self.refresh_launch()
         return w
 
@@ -958,6 +968,25 @@ class Window(QMainWindow):
 
     def save_args(self):
         self.set_setting("custom_args", self.args_edit.text())
+
+    def fps_note_text(self, value):
+        if value == "monitor":
+            return ("144 frames a second on a 144 Hz monitor, 60 on a 60 Hz one; the game runs at 30 by "
+                    "itself. Skills, movies and battle speed keep their timing. Your graphics card draws "
+                    "more frames, so it works harder.")
+        if value == "unlimited":
+            return ("No cap and no VSync: as many frames a second as the graphics card can draw (the picture "
+                    "can tear). Skills, movies and battle speed keep their timing.")
+        if not value:
+            return "The game draws 30 frames a second by itself; skills, movies and battle speed keep their timing."
+        return (f"Draws up to {value} frames a second, with VSync when the monitor's refresh rate is a multiple "
+                "of it, else the cap alone (as the game does). Skills, movies and battle speed keep their timing.")
+
+    def fps_changed(self):
+        value = self.fps_combo.currentData()
+        self.set_setting("fps_limit", value)
+        self.fps_note.setText(self.fps_note_text(value))
+        self.ctl.apply_fps()
 
     def choose_game_dir(self):
         start = self.s.get("game_dir") or str(game.dmm_install_dir() or "C:\\")
